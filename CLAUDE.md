@@ -114,9 +114,11 @@ cmake --build build --target <executable>
 - **Continuous interaction-picture reset.** This is numerically essential:
   - After every ODE step, the state is transformed back to the Schrödinger picture and
     `t0 ← t`.
-  - Without the reset, matrix elements grow like `e^{NκT}`, which is `e^{10000}` for
-    N=100, κ=10, T=10.
-  - With it, growth stays bounded by `e^{NκΔt}`. Never remove or defer the reset.
+  - Without the reset, the factors of the picture accumulate. The interaction-picture
+    amplitudes are `ψ_I,n = e^{nzτ} ψ_n`, so across the Fock levels they spread like
+    `e^{NκT}`, which is `e^{10000}` for N=100, κ=10, T=10. (An operator's matrix elements
+    acquire only `e^{(m−n)zτ}`: that depends on the quanta moved, not on the cutoff.)
+  - With it, the spread stays bounded by `e^{NκΔt}`. Never remove or defer the reset.
 - **The interaction picture belongs to the trajectory, not to operators.** Operators
   (MultiDiagonal) carry no frequencies.
   - v2's `dynamic_cast`-based picture-aware coupling (`expINKX(particle::Ptr, …)`) is
@@ -124,7 +126,8 @@ cmake --build build --target <executable>
   - Where phase tabulation is needed, use a separate `(alpha, freqs)` MultiDiagonal pair
     in the physics layer.
 - **Master equation reuses state-vector code.**
-  - It broadcasts `H_eff/i` over the rows of ρ, then applies `twoTimesRealPartOfSelf`
+  - It broadcasts `H_eff/i` over the columns of ρ (the code calls this row iteration: the
+    row index runs along a column), then applies `twoTimesRealPartOfSelf`
     (X + X†) to obtain the full Lindblad equation minus the recycling terms.
   - The recycling terms `J ρ J†` come from the superoperator loop.
   - ρ is re-symmetrized and renormalized after each step.
@@ -198,6 +201,9 @@ Other known problems:
   - `Placeholder` slicing beyond RANK==2
   - `InitializeEnsembleFromArrayOnlyArchive`
 - In-trajectory log in DC mode doesn't work for `dc > 1`.
+- Continuation is not bit-exact yet: the QJMC log goes through JSON text, which Boost.JSON
+  parses imprecisely by default (#95), and in Dt mode the output times accumulate `t += Dt`
+  while the end of a run is clipped to T (#96).
 
 ## Roadmap: migration from v2, not new features
 
@@ -205,9 +211,12 @@ Other known problems:
 2. Motional degree of freedom (v2 `Particle`/`ParticleCavity`).
    - Momentum-space representation, `Spatial` grids.
    - The kinetic propagator `exp(−i ω_rec k_j² τ)` becomes a `UnaryDiagonalPropagator`.
-   - `expINKX(nK, dim)` becomes a single-diagonal MultiDiagonal at offset `+nK`, and
-     `cos`/`sin` follow from it.
-   - The 80-line `mfComposition` table is replaced by composition, `operator*`.
+   - `expINKX(nK, dim)` becomes a single-diagonal MultiDiagonal at offset `−nK`, and
+     `cos`/`sin` follow from it. It is a **lower** diagonal: `e^{inKx}` raises the momentum
+     index, like σ⁺ and a†. At `+nK` it would be `e^{−inKx}`, and `sin` would change sign.
+   - The 80-line `mfComposition` table is replaced by composition, `operator*`. A product
+     is that of the truncated matrices: `cos * cos` has ¼, not ½, on the main diagonal at
+     the K outermost states of either end. Decide per operator which one is meant (#63).
 3. Restore autostop (`hana::for_each` over the TDP, or flatten it to
    `valarray<double>`).
 4. Re-verify the master equation (Bloch test above).
