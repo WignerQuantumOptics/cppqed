@@ -4,11 +4,11 @@
 [![Documentation](https://img.shields.io/badge/docs-github.io-blue)](https://wignerquantumoptics.github.io/cppqed/)
 [![License](https://img.shields.io/badge/license-BSL--1.0-green)](LICENSE.txt)
 
-**A C++20 framework for high-performance simulation of open quantum dynamics**
+**A C++23 framework for high-performance simulation of open quantum dynamics**
 
-C++QED is a framework for simulating open quantum systems — master equations and quantum-jump Monte Carlo (QJMC) trajectories — targeting production-scale runs on HPC/HTC clusters. It is the successor to C++QED v2, rewritten in a modern C++20 functional style while preserving the core performance principle: **compile-time resolution of the full tensor-product structure of the Hilbert space**.
+C++QED is a framework for simulating open quantum systems — quantum-jump Monte Carlo (QJMC) trajectories and the Lindblad master equation (the latter is being ported, see [Status](#status)) — targeting production-scale runs on HPC/HTC clusters. It is the successor to C++QED v2, rewritten in a modern C++20 functional style while preserving the core performance principle: **compile-time resolution of the full tensor-product structure of the Hilbert space**.
 
-📖 **[Developer Guide](https://wignerquantumoptics.github.io/cppqed/)** — narrative documentation, design rationale, and API reference.
+📖 **[Developer Guide](https://wignerquantumoptics.github.io/cppqed/)** — narrative documentation, design rationale, and a file reference.
 
 ---
 
@@ -34,22 +34,22 @@ If you are exploring a new system interactively, use QuTiP. If you are running t
 - **Compile-time tensor product structure.** The `RANK` (number of subsystems) and the axes retained in any partial operation are non-type template parameters, resolved entirely at compile time. You pay the compilation cost once; every trajectory runs at full speed.
 - **C++20 concepts and Boost.Hana sequences** replace the v2 template metaprogramming maze. Composite system Hamiltonians are heterogeneous Hana tuples; composition is recursive and zero-overhead.
 - **Multi-diagonal sparse operators.** The generators of quantum-optical dynamics (ladder, number, Kerr, two-photon drive, Jaynes–Cummings coupling) are multi-diagonal in the Fock basis; the unitaries they generate (displacement, squeezing) are not. `MultiDiagonal` is closed under composition, direct product, and Hermitian conjugation, with exact offset arithmetic.
-- **Unified trajectory driver.** A single `run()` function handles checkpointing, automatic continuation, adaptive output density, and structured JSON logging — everything needed for unattended HPC jobs. (Autostopping at steady state is currently broken.)
+- **Unified trajectory driver.** A single `run()` function handles checkpointing, the continuation of a finished run, adaptive output density, and structured JSON logging. (Not there yet for unattended jobs: autostopping at steady state is broken, and a job killed mid-run restarts from t = 0 when resubmitted, [#43](https://github.com/WignerQuantumOptics/cppqed/issues/43).)
 - **QJMC ensemble parallelism.** The natural HTC model: submit N independent single-trajectory jobs; average in post-processing. `pcg64` provides provably independent parallel streams.
-- **Master equation.** Lindblad master equation on full density operators, using the same `H/i` convention and non-Hermitian picture as QJMC — state-vector operations are broadcast directly over density operator indices. Master-equation results are not yet verified in v3.
+- **Master equation.** Lindblad master equation on full density operators, using the same `H/i` convention and non-Hermitian picture as QJMC — state-vector operations are broadcast directly over density operator indices. **Not usable at present:** `Master.h` is written against an API removed in 2024 and does not compile ([#26](https://github.com/WignerQuantumOptics/cppqed/issues/26)); it is being ported and re-verified ([#15](https://github.com/WignerQuantumOptics/cppqed/issues/15)).
 
 ---
 
 ## Library structure
 
-The `MultiDiagonal` sparse operator library is being split into its own repository: **[cppqed-multidiagonal](https://github.com/WignerQuantumOptics/cppqed-multidiagonal)**. It is a standalone, physics-agnostic C++ library for multi-diagonal sparse operators over tensor-product Hilbert spaces. Until the switch-over is complete, this repository still builds against its in-tree copies of `MultiArray.h`, `SliceIterator.h`, and `MultiDiagonal.h`.
+The `MultiDiagonal` sparse operator library lives in its own repository: **[cppqed-multidiagonal](https://github.com/WignerQuantumOptics/cppqed-multidiagonal)**. It is a standalone, physics-agnostic C++ library for multi-diagonal sparse operators over tensor-product Hilbert spaces, together with the strided arrays they act on. C++QED fetches it at a pinned commit, or uses an installed copy (see [Building](#building)).
 
 ```
-cppqed-multidiagonal/           Standalone sparse operator library (separate repo)
-  MultiDiagonal.h/.cc             Closed under composition, direct product, Hermitian conjugation
+cppqed-multidiagonal/           Standalone header-only library (separate repo), included as <multidiagonal/…>
+  MultiArray.h                    Strided N-dimensional array and its views
+  MultiDiagonal.h                 Operators closed under composition, direct product, Hermitian conjugation
 
 CPPQEDutils/                    Generic scaffolding
-  MultiArray.h                    Strided N-dimensional array
   SliceIterator.h                 Compile-time axis slicing
   ODE.h                           Adaptive ODE engine (Boost.Odeint / RKCK54)
   Trajectory.h                    run() driver: streaming, checkpointing
@@ -58,18 +58,21 @@ CPPQEDutils/                    Generic scaffolding
 
 CPPQEDcore/
   quantumdata/                  StateVector, DensityOperator, LazyDensityOperator (lazy pure/mixed state)
-  quantumoperator/              MultiDiagonal and quantum operator algebra
-  quantumtrajectory/            Master equation and QJMC integrators
+  quantumoperator/              SparseMatrix (MultiDiagonal comes from the library)
+  quantumtrajectory/            QJMC; the master equation (being ported)
   quantumdynamics/              Hamiltonian, Liouvillian, ExactPropagator, ExpectationValues,
                                 Composite.h (Broadcaster: lifts subsystems to full tensor-product rank)
 
 CPPQEDelements/
   subsystems/Mode.{h,cc}        Harmonic oscillator (Kerr, drive, decay)
   subsystems/Qbit.{h,cc}        Two-level system
+  subsystems/Spin.{h,cc}        Spin operators
   interactions/JaynesCummings.h Cavity–atom coupling
 
 examples/
   jc_qjmc.cc                    Jaynes-Cummings QJMC example executable
+
+tests/                          Unit tests (Catch2) and the jc_qjmc regression test
 ```
 
 ---
@@ -155,7 +158,7 @@ cmake --build build -j$(nproc)
 ctest --test-dir build
 ```
 
-Without network access (e.g. on cluster compute nodes), configure once where the network is available, copy the fetched sources from `build/_deps/*-src`, and point CMake at them: `-DFETCHCONTENT_FULLY_DISCONNECTED=ON -DFETCHCONTENT_SOURCE_DIR_CPPQED-MULTIDIAGONAL=… -DFETCHCONTENT_SOURCE_DIR_POPL=… -DFETCHCONTENT_SOURCE_DIR_PCG-CPP=… -DFETCHCONTENT_SOURCE_DIR_XOSHIRO-CPP=…`, plus `-DFETCHCONTENT_SOURCE_DIR_CATCH2=…` for the tests (or `-DBUILD_TESTING=OFF`). An installed cppqed-multidiagonal ≥ 0.4 is used instead of the fetched one when CMake finds it.
+Without network access (e.g. on cluster compute nodes), configure once where the network is available, copy the fetched sources from `build/_deps/*-src`, and point CMake at them: `-DFETCHCONTENT_FULLY_DISCONNECTED=ON -DFETCHCONTENT_SOURCE_DIR_CPPQED-MULTIDIAGONAL=… -DFETCHCONTENT_SOURCE_DIR_POPL=… -DFETCHCONTENT_SOURCE_DIR_PCG-CPP=… -DFETCHCONTENT_SOURCE_DIR_XOSHIRO-CPP=…`, plus `-DFETCHCONTENT_SOURCE_DIR_CATCH2=…` for the tests (or `-DBUILD_TESTING=OFF`). An installed cppqed-multidiagonal 0.6.x is used instead of the fetched one when CMake finds it (while the library is at 0.x, only the same minor version is accepted).
 
 **Instruction set.** On x86-64 the framework is built for `x86-64-v3` (AVX2 and FMA: Intel since 2013, AMD since about 2015) by default. That makes its vectorized kernels 1.4–1.7× faster than the x86-64 baseline (measured on one machine). Executables check the processor at startup and stop with a message where it doesn't support the level. For older processors use `-DCPPQED_ARCH=x86-64-v2`, or `-DCPPQED_ARCH=` for the compiler's default. `-DCPPQED_ARCH=native` tunes for the build host, so use it only where the compute nodes are the same.
 
@@ -189,7 +192,7 @@ Two papers are in preparation for *SciPost Physics Codebases*:
 
 ## Status
 
-C++QED v3 is under active development. The Jaynes-Cummings QJMC example compiles and runs correctly as of 2026-04. Known open items (exact propagators, `AutostopHandlerGeneric` with Hana tuple TDPs, signed-offset `MultiDiagonal` refactor) are tracked in the development primer.
+C++QED v3 is under active development. The Jaynes-Cummings QJMC example compiles and runs, and CI checks it against a reference trajectory. Not working yet: the master equation, ensembles within one process, exact propagators (the interaction picture), autostopping, and the stepwise QJMC algorithm. Open items are tracked in the [issue tracker](https://github.com/WignerQuantumOptics/cppqed/issues) and described in the [Developer Guide](https://wignerquantumoptics.github.io/cppqed/) (§7).
 
 ---
 

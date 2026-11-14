@@ -6,7 +6,7 @@ nav_order: 1
 
 # C++QED v3 — Developer Onboarding Guide
 
-*April 2026*
+*April 2026; last revised November 2026*
 
 ---
 
@@ -16,7 +16,7 @@ C++QED is a framework for simulating open quantum dynamics, originally developed
 
 The framework is organized into three main libraries:
 
-- **CPPQEDutils** — generic scaffolding (arrays, ODE engine, trajectory driver, stochastic ensemble)
+- **CPPQEDutils** — generic scaffolding (slicing, ODE engine, trajectory driver, stochastic ensemble); the arrays themselves come from the standalone library [cppqed-multidiagonal](https://github.com/WignerQuantumOptics/cppqed-multidiagonal)
 - **CPPQEDcore** — quantum-specific layers (`quantumdata`, `quantumoperator`, `quantumtrajectory`, `quantumdynamics`)
 - **CPPQEDelements** — concrete physical systems (SubSystems) and interactions
 
@@ -49,7 +49,7 @@ C++QED targets the regime where interactive frameworks break down: Hilbert space
 
 ### 2.1 Compile-Time Philosophy
 
-The single most important design principle: everything known at compile time must be processed at compile time. Since one top-level executable simulates one fixed physical system, the entire tensor product structure — number of subsystems, Hilbert space dimensions, axis assignments — is fully known at compile time. This means:
+The single most important design principle: everything known at compile time must be processed at compile time. Since one top-level executable simulates one fixed physical system, the tensor product structure — the number of subsystems and their axis assignments — is fully known at compile time. This means:
 
 - Retained/dummy axis sets are non-type template parameters (NTTPs), not runtime values
 - Slice ranks are compile-time constants
@@ -66,15 +66,15 @@ v3 replaces class hierarchies with free functions constrained by C++20 concepts.
 
 ### 2.3 Value vs Reference Semantics
 
-`MultiArrayView` is a non-owning view (like `std::span`), passed by value. `MultiArray` owns its data and is move-only. `LazyDensityOperator` follows the same pattern. This is reflected in the `passByValue_v` trait.
+`MultiArrayView` is a non-owning view (like `std::span`), passed by value. `MultiArray` owns its data and is move-only. `LazyDensityOperator` is a view as well, and is passed by value. The `passByValue_v` trait records the split for the array types: `true` for `MultiArrayView`, `false` for `MultiArray`, `StateVector` and `DensityOperator` (`LDO` has no specialization).
 
 ---
 
 ## 3. CPPQEDutils — Scaffolding Layer
 
-### 3.1 MultiArray.h
+### 3.1 MultiArray.h (from cppqed-multidiagonal)
 
-The fundamental data structure. A rank-R strided array where the mapping from multi-index to flat storage is:
+The fundamental data structure. It lives in the library, as `<multidiagonal/MultiArray.h>`, and is described here because everything in CPPQEDutils builds on it. A rank-R strided array where the mapping from multi-index to flat storage is:
 
 ```
 position = offset + sum_{k=0}^{R-1} stride_k * index_k
@@ -88,7 +88,6 @@ position = offset + sum_{k=0}^{R-1} stride_k * index_k
 Key operations: `operator()(multi-index)`, `Placeholder`-based slicing for `RANK==2`, JSON serialization, Boost.Serialization support.
 
 **Known issues:**
-- `MultiArray::load()` (Boost.Serialization) does not re-seat the inherited `dataView` span after deserializing `data_` into a new buffer — dangling span bug. Move construction is safe since `std::vector` move preserves the buffer address; the bug is specific to `load()`.
 - `assignTo` naming is counterintuitive (copies source into `*this`)
 - `zeroInit` uses `T(0.)` — should be `T{}` for generality
 - `Placeholder` slicing only implemented for `RANK==2`, needs variadic generalization
@@ -115,7 +114,7 @@ The core mechanism for acting on subsystems. Given a rank-R array and a compile-
 
 ### 3.3 ODE.h
 
-Adaptive ODE engine wrapping Boost.Odeint. Provides the `step()` free function required by the `adaptive_steppable` concept.
+Adaptive ODE engine wrapping Boost.Odeint. Provides the free function `step(engine, deltaT, system, time, state)` that the `ode::engine` concept requires. A trajectory builds its own two-argument `step(traj, deltaT)`, the one the `adaptive_steppable` concept asks for, on top of it.
 
 | Type | Description |
 |---|---|
@@ -132,12 +131,14 @@ Notable: `nextDtTryCorrectionFactor` patches a subtle numerical issue where tiny
 Generic time-evolution driver, entirely decoupled from physics. Concept hierarchy:
 
 ```
-time_keeper            has getTime()
-  adaptive_time_keeper   + getDtDid()
-    adaptive_steppable     + step(t, deltaT) -> LogTree
-      uniform_step           + advance(), temporalDataPoint()
-        adaptive               uniform_step + adaptive_steppable
+time_keeper              has getTime()
+  adaptive_time_keeper     + getDtDid()
+    adaptive_steppable       + step(traj, deltaT) -> LogTree
+    uniform_step             + logIntro(), logOutro(), advance(traj, deltaT), temporalDataPoint(traj)
+      adaptive                 uniform_step + adaptive_steppable
 ```
+
+`uniform_step` does not require `step()`: an `Ensemble` advances its trajectories but has no single step of its own. The free function `advance` supplies `advance()` for everything that is `adaptive_steppable`.
 
 The `run()` function template is the primary user-facing entry point. All mode selection (`RLT`, `SFT`) is via template parameters — zero branching overhead in the hot loop.
 
@@ -170,7 +171,7 @@ The `run()` function template is the primary user-facing entry point. All mode s
 |---|---|
 | `--sdf N` | Save state every N streaming events |
 | `--initialFileName f` | Load initial state from file `f` |
-| (automatic) | If output file exists and is non-empty, `.state` file is read and run resumes — no special flag needed |
+| (automatic) | If output file exists and is non-empty, `.state` file is read and run resumes — no special flag needed (§3.4.2 says what is not safe yet) |
 
 State files are uncompressed binary archives (bzip2 compression was removed in May 2026). Each archive is self-contained with `SerializationMetadata` (typeID, trajectoryID, rank, protocolVersion) — prevents silent corruption from loading a wrong state file. `ARRAY_ONLY` mode allows loading raw array data (e.g. from NumPy) without full trajectory metadata.
 
@@ -195,7 +196,7 @@ State files are uncompressed binary archives (bzip2 compression was removed in M
 
 #### 3.4.2 HPC/HTC Production Workflow
 
-A typical production run: compile once, submit a job array where each job varies `--o jobN.out` and some physical parameters. Each job streams data to its own file and checkpoints state to `jobN.out.state`. If a job is interrupted, resubmit with identical arguments — continuation is automatic. Once autostopping is restored (§7.1), it will terminate the job cleanly at steady state without a wall-time kill. For QJMC parameter studies, each job runs with `nTraj=0` (single trajectory); post-processing averages results across jobs.
+A typical production run: compile once, submit a job array where each job varies `--o jobN.out` and some physical parameters. Each job streams data to its own file and writes its state to `jobN.out.state`: when the run ends, and with `--sdf N` also at every Nth output. A run that ended normally is continued by resubmitting it with a larger `--T`. **A job killed mid-run is not safe to resubmit yet:** with the default `--sdf 0` its `.state` file is still empty, and the resubmitted run silently restarts from t = 0 and appends to the old output ([#43](https://github.com/WignerQuantumOptics/cppqed/issues/43)); with `--sdf N` the output file is ahead of the last checkpoint. Once autostopping is restored (§7.1), it will terminate the job cleanly at steady state without a wall-time kill. For QJMC parameter studies, each job runs with `nTraj=0` (single trajectory); post-processing averages results across jobs.
 
 The introduction written by `streamSwitch[0]` records the full command line and all system parameters — every output file is fully self-documenting for reproducibility.
 
@@ -235,8 +236,8 @@ The `stochastic` concept extends `uniform_step` with:
 | Folder | Contents |
 |---|---|
 | `quantumdata` | Quantum state representations: `StateVector`, `DensityOperator`, `LazyDensityOperator` |
-| `quantumoperator` | Sparse operators over tensor-product Hilbert spaces: `MultiDiagonal`, `SparseMatrix` |
-| `quantumtrajectory` | Trajectory types satisfying `adaptive_steppable`: Master, QJMC (`Schrödinger.h` is a stale 2023 draft, see §7.3) |
+| `quantumoperator` | `SparseMatrix`, a general sparse operator. `MultiDiagonal` comes from cppqed-multidiagonal (§4.3) |
+| `quantumtrajectory` | Trajectory types: QJMC, which satisfies `adaptive`. `Master.h` and `Schrödinger.h` are written against an API removed in 2024 and do not compile (§7.1, §7.3) |
 | `quantumdynamics` | Physical system descriptors: `Hamiltonian`, `Liouvillian`, `ExactPropagator`, `ExpectationValues` |
 
 ### 4.2 quantumdata: LazyDensityOperator.h
@@ -285,7 +286,7 @@ Operations:
 
 In v2, `Tridiagonal` fused static operator coefficients with interaction-picture phase rates (`freqs_`), and `propagate(t)` multiplied each element by `exp(freqs * t)` in place. This was necessary because `Tridiagonal` objects were passed between subsystems (via `dynamic_cast` on `particle::Ptr`) and had to carry picture information with them — the canonical example being `expINKX(particle::Ptr, nK)`, which would embed the particle's propagator frequencies into the coupling operator.
 
-In v3 this cross-subsystem coupling is eliminated: the interaction picture is a property of the trajectory, not of individual operators. `ExactPropagator` / `UnaryDiagonalPropagator` handle all picture transformations globally at the trajectory level. `MultiDiagonal` is therefore a purely structural, time-independent object — the right abstraction boundary, and essential for the standalone library (§7.9).
+In v3 this cross-subsystem coupling is eliminated: the interaction picture is a property of the trajectory, not of individual operators. `ExactPropagator` / `UnaryDiagonalPropagator` are to handle all picture transformations globally at the trajectory level (their operator bodies are not implemented yet, §7.2). `MultiDiagonal` is therefore a purely structural, time-independent object — the right abstraction boundary, and essential for the standalone library (§7.9).
 
 When interaction-picture phase tabulation is genuinely needed (e.g. for the Particle subsystem, where $e^{inkx}$ couples momentum states with frequency differences $\omega_\text{rec}(k_j^2 - (k_j+n)^2)$), the correct representation is a **separate** `MultiDiagonal<RANK>` carrying the frequency values alongside the coefficient `MultiDiagonal<RANK>`:
 
@@ -298,22 +299,24 @@ with `operator()` evaluating `alpha(idx) * exp(freqs(idx) * t)` lazily. Composit
 
 ### 4.4 quantumtrajectory layer
 
-All trajectory types satisfy `adaptive_steppable` and compose `ode::Base` with physics from `quantumdynamics`.
+A trajectory type satisfies `adaptive` and composes `ode::Base` with physics from `quantumdynamics`. Of the two below, only QJMC compiles at present.
 
 #### 4.4.1 QuantumTrajectory.h
 
 Shared infrastructure:
 
 - `initialTimeStep(h, d)` — estimates a good initial ODE timestep as 0.1 / max|H|psi>| by probing the Hamiltonian with a uniform state
-- `TDP_DensityOperator<RANK,EV>` — the `tdpCalculator` used by `Ensemble`: wraps an `ExpectationValues` functional and calls `calculateExpectationValues` with `LDO<DensityOperator,RANK>`. This is the bridge between the ensemble averaging machinery and the `structure` layer.
+- `TDP_DensityOperator<RANK,EV>` — the `tdpCalculator` used by `Ensemble`: wraps an `ExpectationValues` functional and calls `calculateExpectationValues` with `LDO<DensityOperator,RANK>`. This is the bridge between the ensemble averaging machinery and the `quantumdynamics` layer.
 
 #### 4.4.2 Master.h
 
 Solves the Lindblad master equation directly on a `DensityOperator<RANK>`.
 
+**Status: does not compile.** `Master.h` still uses the API removed in 2024 (`QuantumSystemDynamics.h`, `getHa`/`getLi`/`getEx`, `hamiltonian_ns::broadcast`), and nothing includes it ([#26](https://github.com/WignerQuantumOptics/cppqed/issues/26)). Once it is ported, two known defects each corrupt its results ([#27](https://github.com/WignerQuantumOptics/cppqed/issues/27), [#28](https://github.com/WignerQuantumOptics/cppqed/issues/28)), and a non-unitary $U$ needs superoperators that know about the picture ([#30](https://github.com/WignerQuantumOptics/cppqed/issues/30)). The Bloch-equation test ([#29](https://github.com/WignerQuantumOptics/cppqed/issues/29)) is the confirmation. What follows describes the design.
+
 Key design insight — **reuse of state-vector operations for density matrix evolution, exploiting the H/i convention:**
 
-- **Deterministic part** of Lindblad: applies `hamiltonian_ns::broadcast<compileTimeOrdinals<RANK>>` to rows of `ρ` (treating each row as a state vector), giving $\frac{H_\text{eff}}{i}\rho$ in `drhodt`, then calls `twoTimesRealPartOfSelf(drhodt)` which computes `X + X†` in place, yielding:
+- **Deterministic part** of Lindblad: applies the Hamiltonian to every column of `ρ` (a column, with the row index running along it, has the shape of a state vector; the code calls this row iteration), giving $\frac{H_\text{eff}}{i}\rho$ in `drhodt`, then calls `twoTimesRealPartOfSelf(drhodt)` which computes `X + X†` in place, yielding:
 
 $$-i[H_\text{phys},\rho] - \frac{1}{2}\sum_k\left(J_k^\dagger J_k \rho + \rho J_k^\dagger J_k\right)$$
 
@@ -340,7 +343,7 @@ EnsembleAverageResult  = DensityOperator<RANK>
 
 For parallel QJMC ensemble simulations, `std::mt19937` is **not recommended** — Mersenne Twister is designed for a single sequential stream, and seeding multiple instances with nearby seeds (e.g. `seed+i`) does not guarantee statistical independence between trajectories. Correlated random sequences can introduce systematic bias in ensemble averages.
 
-The correct choice is **`pcg64`** (Permuted Congruential Generator), which supports provably independent parallel streams via a stream parameter. `randomutils::EngineWithParameters<pcg64>` encapsulates this: each trajectory gets a different `prngStream` ordinal, guaranteeing independence. `incrementForNextStream(p)` increments the stream ordinal between trajectory initializations in `makeEnsemble`. `Xoshiro256PlusPlus` is another high-quality option with good parallel properties.
+The correct choice is **`pcg64`** (Permuted Congruential Generator), which supports provably independent parallel streams via a stream parameter. `randomutils::EngineWithParameters<pcg64>` encapsulates this: each trajectory gets a different `prngStream` ordinal, guaranteeing independence. `incrementForNextStream(p)` increments the stream ordinal between trajectory initializations in `makeEnsemble`. `Xoshiro256PlusPlus` is fetched and can be serialized, but it has no `Pars` specialization and no (seed, stream) constructor, so it cannot be used in QJMC as it is.
 
 `std::mt19937` has no `Pars` specialization in `Random.h` — `pcg64` is the intended production engine.
 
@@ -351,7 +354,7 @@ The correct choice is **`pcg64`** (Permuted Congruential Generator), which suppo
 - More accurate — jump time is exact to within `normTol`
 
 **`Algorithm::stepwise`** (Comp. Phys. Comm. 238:88 2019):
-- Evolves under physical Hermitian H, renormalizes after each step
+- Evolves by one ODE step and renormalizes. As written it applies the same `ha` as the integrating algorithm, i.e. the non-Hermitian $H_\text{eff}$; which part of $H_\text{eff}$ and of the propagator it has to use is an open question ([#58](https://github.com/WignerQuantumOptics/cppqed/issues/58))
 - Computes rates explicitly, samples jump probabilistically as `sampleRandom()/getDtDid() < totalRate`
 - Adjusts timestep so `dp = totalRate * dtTry ≈ dpLimit`
 - Simpler but introduces discretization error proportional to `dpLimit`
@@ -400,9 +403,11 @@ Represents the free evolution operator U in the interaction picture — diagonal
 
 **The continuous interaction-picture reset — a key numerical method:**
 
+This is the design. No trajectory that compiles applies it yet: in the integrating QJMC the call is commented out, and there is no propagator argument ([#57](https://github.com/WignerQuantumOptics/cppqed/issues/57)).
+
 When an `ExactPropagator` is supplied, the framework assumes the Hamiltonian is defined in the interaction picture defined by $H_\text{free}$ (the exactly exponentiated part), while expectation values, jump operators, and rates are defined in the Schrödinger picture. After each ODE step from $t_0$ to $t$, `applyPropagator` transforms the state back to the Schrödinger picture via $U(t,t_0)$, and then $t_0 \leftarrow t$ is updated. This **continuously resets the interaction picture origin** to the current time.
 
-This is not mere bookkeeping — it is the mechanism that prevents numerical blow-up in the non-unitary case. Without resetting, the interaction-picture operator matrix elements accumulate exponential factors $e^{\pm nz\tau}$ over the full simulation time $T$. For a cavity mode with decay $\kappa$, Fock cutoff $N$, and simulation time $T$, the ratio between largest and smallest matrix elements would grow as $e^{N\kappa T}$ — for $N=100$, $\kappa=10$, $T=10$ this is $e^{10000}$, far beyond double precision.
+This is not mere bookkeeping — it is the mechanism that prevents numerical blow-up in the non-unitary case. Without resetting, the factors of the picture accumulate over the full simulation time $T$. An amplitude in the interaction picture is $\psi_{I,n} = e^{nz\tau}\psi_n$, so for a cavity mode with decay $\kappa$ and Fock cutoff $N$ the factors on the amplitudes spread over a ratio of $e^{N\kappa T}$ — for $N=100$, $\kappa=10$, $T=10$ this is $e^{10000}$, far beyond double precision. (The matrix elements of an operator carry less: the element between levels $m$ and $n$ acquires $e^{(m-n)z\tau}$, which depends only on the quanta moved — $e^{\pm\kappa T}$ in magnitude for $a^\dagger$ and $a$, whatever the cutoff. That, too, is unbounded in $T$.)
 
 With continuous reset, the same ratio is bounded by $e^{N\kappa\Delta t}$ where $\Delta t$ is the adaptive ODE stepsize — implicitly controlled by the error tolerance. The representation stays well-conditioned throughout, consistent with the physical Fock space truncation assumption. For large Hilbert spaces with significant decay — exactly the regime C++QED targets — this is likely the difference between a correct simulation and a numerically corrupted one.
 
@@ -589,7 +594,7 @@ Broadcaster<2,1> bM{psi.extents};  // mode on axis 1
   - `superoperator`: lazily populates `matrixOffsets` on first call using the `extendedAxes` diagonal slice pattern, then zips `sliceRange<extendedAxes<retainedAxes,RANK>>` over both `rho` and `drhodt`
 - **`Liouvillian<RRANK>` → `Liouvillian<RANK>`** — transforms each `Lindblad` in the vector via the above
 
-Status: largely complete. May have minor issues to resolve before compiling cleanly.
+Status: compiles, and is used by the reference executable and by `tests/unit/testSlicing.cc`. Known defects: the rate lambda has the wrong rank, so a three-subsystem QJMC does not compile ([#35](https://github.com/WignerQuantumOptics/cppqed/issues/35)); the offsets assume a contiguous array, so nesting across ranks touches the wrong elements ([#36](https://github.com/WignerQuantumOptics/cppqed/issues/36)); the lambdas capture the leaf descriptors by reference ([#37](https://github.com/WignerQuantumOptics/cppqed/issues/37)).
 
 ### 6.4 JaynesCummings.h — Cavity-Atom Interaction
 
@@ -623,7 +628,7 @@ $$U_\text{kin}(t,t_0) = \exp\!\bigl(-i\,\omega_\text{rec}\,k_j^2\,(t-t_0)\bigr)$
 
 This makes the interaction picture essential: without it, the ODE timestep would be constrained by $1/(\omega_\text{rec} k_\text{max}^2)$, which for `fin=6` (dimension $2^6 = 64$, $k_\text{max} = 32$ in units of $\Delta k$) is already $k_\text{max}^2 = 1024$ times smaller than the recoil timescale $1/\omega_\text{rec}$. The exact propagator removes the kinetic term entirely from the ODE.
 
-The optical potential introduces $\sin(nkx)$ or $\cos(nkx)$ terms. In momentum space, $e^{inkx}$ acts as a pure shift: $e^{inkx}|k_j\rangle = |k_j + n\rangle$. This is a `MultiDiagonal<1>` with a single off-diagonal band of ones at offset $+n$.
+The optical potential introduces $\sin(nkx)$ or $\cos(nkx)$ terms. In momentum space, $e^{inkx}$ acts as a pure shift: $e^{inkx}|k_j\rangle = |k_j + n\rangle$. This is a `MultiDiagonal<1>` with a single off-diagonal band of ones. It raises the index, as $\sigma^+$ and $a^\dagger$ do, so in the signed-offset convention (§4.3: positive is upper) the band is a **lower** diagonal, at offset $-n$.
 
 #### `particle::Spatial`
 
@@ -646,7 +651,7 @@ This is one of the clearest motivations for completing the `UnaryDiagonalPropaga
 #### `expINKX`, `cosNKX`, `sinNKX` — coupling operators
 
 In v3:
-- `expINKX(nK, dim)` → `MultiDiagonal<1>` with a single diagonal at signed offset `+nK`, filled with ones
+- `expINKX(nK, dim)` → `MultiDiagonal<1>` with a single diagonal at signed offset `-nK`, filled with ones, i.e. `md::diagonal(-nK, ones)`: a lower diagonal, since $e^{inKx}$ raises the momentum index. (At `+nK` it would be $e^{-inKx}$: `cosNKX` would not notice, `sinNKX` would change sign.)
 - `cosNKX(nK, dim)` → `(expINKX(nK,dim) + expINKX(-nK,dim)) / 2`
 - `sinNKX(nK, dim)` → `(expINKX(nK,dim) - expINKX(-nK,dim)) / (2i)`
 
@@ -671,7 +676,7 @@ The `ParticleAlongCavity` and `ParticleOrthogonalToCavity` interactions migrate 
 
 ### 6.6 Example: examples/jc_qjmc.cc
 
-A complete, **verified working** highest-level executable (first successfully compiled and run April 2026, after a 4-year development hiatus, on Windows 11 via WSL2/Ubuntu 24.04). Demonstrates the full composition pattern.
+A complete, **verified working** highest-level executable (first successfully compiled and run April 2026, when development resumed, on Windows 11 via WSL2/Ubuntu 24.04). Demonstrates the full composition pattern.
 
 ```cpp
 // axis 0 = qubit, axis 1 = mode
@@ -689,17 +694,12 @@ using namespace quantumdata;
 using namespace quantumtrajectory;
 using namespace quantumdynamics;
 
-// pcg64 is the correct engine for parallel QJMC ensemble simulations:
-// std::mt19937 is NOT recommended — nearby seeds do not guarantee independent streams.
-// pcg64 supports provably independent parallel streams via the prngStream parameter.
-using RandomEngine = pcg64;
-
 int main(int argc, const char* argv[])
 {
   auto op = optionParser();
 
   // All parameters registered into a single op — no custom Pars struct needed
-  cppqedutils::trajectory::Pars<qjmc::Pars<qjmc::Algorithm::integrating, RandomEngine>> pt{op};
+  cppqedutils::trajectory::Pars<qjmc::Pars<qjmc::Algorithm::integrating, pcg64>> pt{op};
   qbit::Pars pq{op, "q"};
   mode::Pars pm{op, "m"};
   double g;
@@ -708,7 +708,9 @@ int main(int argc, const char* argv[])
   parse(op, argc, argv);
 
   // Initial state: rank-2 tensor product psi_ij = psiQ_i * psiM_j
-  StateVector<2> psi{ qbit::init(pq) % mode::init(pm) };
+  auto psiQ = qbit::init(pq);
+  auto psiM = mode::init(pm);
+  StateVector<2> psi{ psiQ % psiM };
 
   // Broadcasters: lift rank-1 descriptors to rank-2
   Broadcaster<2,0> bQ{psi.extents};  // qubit on axis 0
@@ -758,6 +760,13 @@ int main(int argc, const char* argv[])
 
 ### 7.1 Known Bugs
 
+The complete list is the [issue tracker](https://github.com/WignerQuantumOptics/cppqed/issues), where every bug carries a severity label. The ones that change results or runs today:
+
+- **`Master.h` does not compile** — it uses the API removed in 2024 ([#26](https://github.com/WignerQuantumOptics/cppqed/issues/26)); see §4.4.2.
+- **A thermal mode started from vacuum never jumps** — $H_\text{eff}$ lacks the identity term of $\tfrac12\sum_k J_k^\dagger J_k$ ([#32](https://github.com/WignerQuantumOptics/cppqed/issues/32)). With the defaults ($n_\text{th} = 0$, no qubit gain) nothing is affected.
+- **The qubit's gain channel is built with the loss rate** ([#33](https://github.com/WignerQuantumOptics/cppqed/issues/33)).
+- **The ODE tolerances are swapped** — `--epsRel` and `--epsAbs` act on each other's tolerance ([#31](https://github.com/WignerQuantumOptics/cppqed/issues/31)).
+- **Run control**: a job killed mid-run restarts from t = 0 when resubmitted ([#43](https://github.com/WignerQuantumOptics/cppqed/issues/43)); unknown command-line options only produce a warning ([#44](https://github.com/WignerQuantumOptics/cppqed/issues/44)); the default `--dc 10` overrides `--Dt` and `--NDt` ([#45](https://github.com/WignerQuantumOptics/cppqed/issues/45)).
 - **`AutostopHandlerGeneric`** in `Trajectory.h`: uses `std::ranges::fill`, arithmetic, and `abs()` directly on `TDP` — assumes `TDP` is a homogeneous numeric range like `std::valarray<dcomp>`. Broken when `TDP` is a Hana tuple of labelled `slv_ns::_` values (the current representation). This is a half-finished update: the TDP type was upgraded from `std::valarray` to a labelled Hana tuple, but `AutostopHandlerGeneric` was not updated to match. Workaround: pass `observerNoOp` explicitly to `run()`. Fix: either make `AutostopHandlerGeneric` work with Hana tuples via `hana::for_each`, or flatten TDP to `std::valarray<double>` before passing to it.
 - **`quantumtrajectory::run` default observer**: the default argument `AH&& observer = trajectory::observerNoOp` is dead code — C++ template deduction does not consider default arguments, so `AH` cannot be deduced and the caller must always pass the observer explicitly. The default should be removed to avoid confusion.
 
@@ -791,11 +800,20 @@ int main(int argc, const char* argv[])
 - **`Free` → `SubSystem`** (directory `CPPQEDelements/subsystems/`, done 2026-10): "Free" has a specific field-theory meaning (quadratic Hamiltonian, exactly solvable) that doesn't hold for all unary systems (e.g. a driven qubit is not strictly free); `SubSystem` is more neutral and descriptive of the software role
 - **Acronym casing**: camelcase is the chosen convention throughout, but acronyms are not handled consistently. Recommended rule: **capitalise only the first letter of an acronym** in camelcase contexts (`Qjmc`, `Ode`, `Ldo`, `Tdp`). Cosmetic — defer until the codebase is otherwise stable.
 
-### 7.6 Planned: Test Suite
+### 7.6 Test Suite
 
-A clean, comprehensive test suite is a prerequisite for both confident development and the SciPost paper.
+A clean, comprehensive test suite is a prerequisite for both confident development and the SciPost papers. Part of it exists.
 
-#### 7.6.1 v2 Test Suite Architecture
+#### 7.6.1 What Exists
+
+- **cppqed-multidiagonal** has its own Catch2 v3 suite: the arrays, the complex helpers, and the operator algebra against dense matrices. Its CI runs it in Debug and Release on GCC and Clang, with sanitizers and with a downstream consumer project.
+- **C++QED** (`tests/`, run by `ctest` and by CI):
+  - `tests/unit/` (target `cppqedTests`, Catch2 v3): the Mode, Qbit and Spin operators against dense matrices; the slice order, and slicing, broadcasting and `partialTrace` of views with an offset of their own; the framework headers compiled into two translation units, which catches non-inline definitions.
+  - `tests/regression/`: `jc_qjmc` against a stored reference trajectory.
+
+Still missing are the physics layer and the continuation tests (§7.6.4). The rest of this section is the plan, with v2's suite as the model.
+
+#### 7.6.2 v2 Test Suite Architecture
 
 The v2 test suite (`Testing/`) used a Python driver (`testdriver.py`, ~700 lines) orchestrating CTest, with configuration-file-driven test descriptions. The following sub-directories existed:
 
@@ -806,27 +824,28 @@ The v2 test suite (`Testing/`) used a Python driver (`testdriver.py`, ~700 lines
 - **`expected/`** — compares simulation output (trajectory data files and binary state files) against stored reference files. The `Verifier` class supports both full trajectory comparison (`verify=full`) and final-outcome-only comparison (`verify=outcome`). Changes in simulation output trigger test failures.
 - **`physics/`** — high-level correctness tests: runs a full simulation in a limit where approximate analytic theory applies (Rabi oscillations, free mechanical oscillations, thermal equilibration, etc.) and checks numerical agreement against the analytic prediction. These tests verify *physical correctness*, not just code correctness.
 
-#### 7.6.2 Test Suite for v3 / cppqed-multidiagonal
+#### 7.6.3 Test Suite for cppqed-multidiagonal
 
 The `physics/` layer belongs entirely to CPPQEDcore and CPPQEDelements — it is out of scope for the standalone `cppqed-multidiagonal` library.
 
 For `cppqed-multidiagonal`, the relevant layers are:
 
-- **`boost/`** (unit tests): natural test cases:
+- **Unit tests** — done, in Catch2 v3 rather than v2's Boost.Test:
   - `MultiArray`: construction, indexing, move semantics, JSON round-trip, `copyInit` extent mismatch
-  - `SliceIterator`: `filterIn`/`filterOut` on known arrays, `calculateSlicesOffsets` against hand-computed values, `sliceRange` iteration count, `transpose` permutation
   - `MultiDiagonal`: `identity(N) * A == A`, `A * identity(N) == A`, `(A*B)*C == A*(B*C)`, `(A%B)† == A†%B†`, `hermitianConjugateOf(hermitianConjugateOf(A)) == A`, application of `aOp`/`aDagOp`/`nOp` to Fock states against analytic results
 
-- **`compilefail/`**: a minimal Python script (~50 lines, extracted from v2's `CompileTarget`) for expected-failure-with-message-check tests. Natural targets:
+- **`compilefail/`** — not yet: a minimal Python script (~50 lines, extracted from v2's `CompileTarget`) for expected-failure-with-message-check tests. Natural targets:
   - Deleted copy constructor/assignment on `MultiArray` and `MultiDiagonal`
   - `consistent<retainedAxes, RANK>` violations in `sliceRange`
   - `scalar` concept violations in `operator*=`
 
-- **`expected/`** (lightweight, JSON-based): apply known operators to known Fock states, serialize the result via `toStringJSON`, compare against stored JSON reference files. Plain `diff` suffices — no Python/numpy required. This is the primary justification for retaining JSON serialization in the standalone library.
+- **`expected/`** (lightweight, JSON-based) — not yet: apply known operators to known Fock states, serialize the result via `toStringJSON`, compare against stored JSON reference files. Plain `diff` suffices — no Python/numpy required. This is the primary justification for retaining JSON serialization in the standalone library.
 
-#### 7.6.3 Test Suite for CPPQEDcore / CPPQEDelements (v3)
+#### 7.6.4 Test Suite for CPPQEDcore / CPPQEDelements (v3)
 
-The full v2 architecture ports naturally to v3 for the higher layers:
+The full v2 architecture ports naturally to v3 for the higher layers. Beyond what §7.6.1 lists, still to do:
+
+- **`SliceIterator`**: `filterIn`/`filterOut` on known arrays, `sliceRange` iteration count, `transpose` permutation (the slice order and the offsets are tested)
 
 - **`run/`** and **`continue/`**: verify the trajectory driver, checkpointing, and continuation
 - **`expected/`** (full): trajectory output files compared via `numpy.allclose`; binary state files compared via a HDF5 reader once serialization is modernized
@@ -849,11 +868,13 @@ Doxygen-style documentation to be added to all headers. Style questions to resol
 
 #### Build system: CMake
 
-Recommended modernization rather than replacement:
-- Migrate to **modern target-based CMake** (no global `include_directories` / `add_definitions` — use `target_*` commands only)
-- Add **CMake presets** (`CMakePresets.json`) for clean multi-configuration builds (Debug/Release/RelWithDebInfo) and CI
-- Use **FetchContent** or **CPM.cmake** for dependency management where possible
-- Ensure `CMAKE_EXPORT_COMPILE_COMMANDS ON` is set — required for `clangd` IntelliSense to work correctly through deep template instantiations
+Modernized rather than replaced. Done:
+- **Target-based CMake**: include directories and dependencies go through `target_*` commands (the warning and `-march` flags are still set globally)
+- **FetchContent** for the source dependencies, pinned to full commit SHAs, with offline builds from local copies (README, Building)
+- `CMAKE_EXPORT_COMPILE_COMMANDS ON` — required for `clangd` IntelliSense to work correctly through deep template instantiations
+
+Still open:
+- **CMake presets** (`CMakePresets.json`) for clean multi-configuration builds and CI
 
 #### Documentation: Doxygen + Awesome + Markdown narrative
 
@@ -882,15 +903,11 @@ A standalone C++ library for multi-diagonal sparse operators over tensor-product
 - Composition rule: $\text{offset}_\text{result} = \text{offset}_a + \text{offset}_b$ — the numbers of quanta moved by the two factors simply add up
 - Direct product rule: concatenation of offset arrays reflects tensor product structure exactly
 - Products of truncated ladder operators are computed exactly in the truncated space (the result equals the truncated dense product, not the textbook commutation relations, which fail at the cutoff)
-- Application is $O(N \cdot d)$ where $d$ is the number of diagonals; composition is $O(d_a \cdot d_b)$ — far cheaper than general sparse-sparse multiply
+- Application is $O(N \cdot d)$ where $d$ is the number of diagonals; composition runs over the $d_a \cdot d_b$ pairs of diagonals, each in one pass over the window where the two overlap ($O(N \cdot d_a \cdot d_b)$ at most), and needs no symbolic phase to find the pattern of the result
 - In quantum optics, the generators of the dynamics (ladder, number, Kerr, cross-Kerr, two-photon drive, Jaynes–Cummings coupling, $e^{inkx}$) are multi-diagonal in the Fock or momentum basis — the algebra is closed over this physically relevant set. The unitaries they generate (displacement, squeezing) are dense and **not** multi-diagonal
 - `MultiDiagonal` is deliberately free of physics-layer concerns — no frequency information, no interaction-picture assumptions (see §4.3)
 
-**Prerequisites before submission:**
-- Signed-offset refactor (section 7.4)
-- Extract as standalone CMake library independent of C++QED
-- Unit tests: algebraic identities
-- API documentation
+**Status (2026-11):** the library is standalone ([cppqed-multidiagonal](https://github.com/WignerQuantumOptics/cppqed-multidiagonal), v0.6.0), with signed offsets, a Catch2 suite of the algebraic identities, and a Doxygen site. The manuscript is in draft.
 
 ### 7.10 Planned: SciPost Physics Codebases Paper 2 — C++QED v3
 
@@ -925,7 +942,7 @@ The main framework paper, citing Paper 1 for the `MultiDiagonal` component.
 | `LogTree` | JSON-like tree (`boost::json`) for structured logging |
 | `FWD(x)` | Perfect-forwarding macro: `std::forward<decltype(x)>(x)` |
 | `hana_sequence<T>` | Concept: T is a Boost.Hana sequence (tuple-like) |
-| `passByValue_v<T>` | Trait: true for views (`MultiArrayView`, LDO), false for owning types |
+| `passByValue_v<T>` | Trait: `true` for `MultiArrayView`, `false` for the owning `MultiArray`, `StateVector` and `DensityOperator`. `LDO` has no specialization, and is passed by value all the same |
 | `multiArrayRank_v<T>` | Trait: the underlying `MultiArray` rank of a quantum type |
 | `compileTimeOrdinals<RANK>` | Generates `retainedAxes<0,1,...,RANK-1>` — all axes retained, used e.g. in `superoperatorFromJump` and Master row iteration |
 | `slv<"label">(value)` | Labelled value wrapper carrying a string label into `temporal_data_point` for output |
@@ -963,7 +980,7 @@ The main framework paper, citing Paper 1 for the `MultiDiagonal` component.
 | File | Description |
 |---|---|
 | `QuantumTrajectory.h` | Shared infrastructure: `initialTimeStep`, `TDP_DensityOperator` |
-| `Master.h` | Lindblad master equation on `DensityOperator`, reusing state-vector broadcast operations |
+| `Master.h` | Lindblad master equation on `DensityOperator`, reusing state-vector broadcast operations; does not compile at present (§4.4.2) |
 | `QuantumJumpMonteCarlo.h` | QJMC integrating and stepwise algorithms, `AverageTrajectories` specialization |
 
 ### 9.5 CPPQEDcore / quantumdynamics
@@ -979,7 +996,8 @@ The main framework paper, citing Paper 1 for the `MultiDiagonal` component.
 | File | Description |
 |---|---|
 | `Mode.h` / `Mode.cc` | Harmonic oscillator: `MultiDiagonal` operators, Kerr nonlinearity, coherent drive, photon loss/gain |
-| `Qbit.h` / `Qbit.cc` | Two-level system: lambda Hamiltonians, `UnaryDiagonalPropagator` (implemented but blocked), Pauli operators as `MultiDiagonal` |
+| `Qbit.h` / `Qbit.cc` | Two-level system: lambda Hamiltonians, `UnaryDiagonalPropagator` (implemented but blocked), spin-½ operators ($\sigma^\pm$ and $\sigma_{x,y,z}/2$) as `MultiDiagonal` |
+| `Spin.h` / `Spin.cc` | Spin $s$: `splus`, `sminus`, `sx`, `sy`, `sz` as `MultiDiagonal` on the index $m+s$ (the Holstein–Primakoff map onto a mode) |
 | `Particle_.h` / `Particle.cc` | v2 — Motional degree of freedom: `Spatial` grid, `Exact` propagator, `expINKX`/`cosNKX`/`sinNKX`, wavepacket and HO initial conditions; not yet migrated to v3 |
 | `ParsParticle.h` / `ParsParticle.cc` | v2 — Parameter structs for Particle and PumpedParticle |
 
@@ -1122,7 +1140,8 @@ This is a non-trivial refactor touching `MultiArray.h`, `SliceIterator.h`, `Stat
 
 1. The open correctness gaps are closed (§7.1 bugs, §7.2 `UnaryDiagonalPropagator`, QJMC stepwise, autostop fix)
 2. The test suite is in place (§7.6)
-3. The `MultiDiagonal` signed-offset refactor (§7.4) is done
+
+(The `MultiDiagonal` signed-offset refactor, once a third precondition, is done.)
 
 The natural sequencing milestone: coordinate with the acronym-casing decision (§7.5) into a single "type system" release; the `SubSystem` and `quantumdynamics/` renames are already done.
 
