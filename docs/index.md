@@ -920,7 +920,7 @@ The main framework paper, citing Paper 1 for the `MultiDiagonal` component.
 4. **Benchmarks** — performance comparisons against QuTiP for large Hilbert spaces
 5. **Examples** — Mode, Qbit, Jaynes-Cummings, Particle-in-cavity demonstrating the user-facing API
 
-**Prerequisites before submission:**
+**Prerequisites before submission** (the path to them is laid out in [`dev/paper/roadmap.md`](https://github.com/WignerQuantumOptics/cppqed/blob/v3/dev/dev/paper/roadmap.md); tracked in milestone M7 and epic [#97](https://github.com/WignerQuantumOptics/cppqed/issues/97)):
 - Paper 1 published (or at least submitted)
 - Fix open implementation gaps (§7.2–7.3)
 - Particle / MDoF subsystem migrated (§6.5, §7.3)

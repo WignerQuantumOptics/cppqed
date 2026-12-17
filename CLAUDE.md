@@ -207,6 +207,11 @@ Other known problems:
 
 ## Roadmap: migration from v2, not new features
 
+The target is the C++QED paper (SciPost Physics Codebases, after the cppqed-multidiagonal paper).
+`dev/paper/roadmap.md` maps the milestones to what the paper needs, with the open decisions (D1–D9), the
+phases and their checkpoints; milestone M7 and epic #97 hold what the paper needs beyond M1–M6. Keep it
+current when a phase or a decision closes.
+
 1. Interaction-picture propagators through Mode, Qbit, and MDoF.
 2. Motional degree of freedom (v2 `Particle`/`ParticleCavity`).
    - Momentum-space representation, `Spatial` grids.
