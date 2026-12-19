@@ -1,6 +1,7 @@
 // Copyright András Vukics 2026. Distributed under the Boost Software License, Version 1.0. (See accompanying file LICENSE.txt)
 // Broadcaster in a system of three subsystems (#35), and a composite nested in another one (#36):
 // every lifted descriptor against the leaf descriptor applied slice by slice, with the slices built by hand.
+// And that a lifted descriptor owns what it is made from (#37).
 #include "Composite.h"
 #include "Mode.h"
 
@@ -63,7 +64,70 @@ auto expectedHamiltonian(const ThreeSubsystems& s, const auto& h, size_t axis, M
   });
 }
 
+
+/// The descriptors of mode C lifted to three subsystems, from leaves that are gone, like the Broadcaster, when this returns
+auto liftedFromLocals()
+{
+  Broadcaster<3,2> bC{ThreeSubsystems::ext};
+  auto [cutoff,ha,li,ev,descr]=mode::make(ThreeSubsystems::ext[2],-1.,0.,dcomp{.5,.2},.7,.5,json::object{});
+  return std::tuple{bC(ha),bC(li),bC(ev),bC(term(ThreeSubsystems::ext[2],1.))}; // an owner, a Liouvillian, a functional, and a temporary
+}
+
 } // anonymous
+
+
+TEST_CASE("Broadcaster: what it returns owns its copy of the leaf — #37", "[composite]")
+{
+  const ThreeSubsystems s;
+  const auto [h,li,ev,hOfTemporary]=liftedFromLocals();
+
+  // the same leaves again, applied slice by slice
+  const auto [cutoff,ha,liC,evC,descr]=mode::make(s.ext[2],-1.,0.,dcomp{.5,.2},.7,.5,json::object{});
+
+  auto dpsidt{s.zeros()}, expected{s.zeros()};
+  h(0.,s.psi,dpsidt.mutableView(),0.);
+  expectedHamiltonian(s,ha,2,expected);
+  CHECK(distance(dpsidt,expected)<tol);
+
+  dpsidt=s.zeros(); expected=s.zeros();
+  hOfTemporary(0.,s.psi,dpsidt.mutableView(),0.);
+  expectedHamiltonian(s,term(s.ext[2],1.),2,expected);
+  CHECK(distance(dpsidt,expected)<tol);
+
+  for (size_t k=0; k<liC.size(); ++k) {
+    double rate=0;
+    s.forDummies(2, [&] (size_t i, size_t j) {rate+=calculateRate<1>(liC[k].rate,0.,s.slice(s.psi.dataView,2,i,j));});
+    CHECK(std::abs(calculateRate<3>(li[k].rate,0.,s.psi)-rate)<tol*rate);
+  }
+
+  double nC=0;
+  for (size_t a=0; a<s.ext[0]; ++a) for (size_t b=0; b<s.ext[1]; ++b) for (size_t c=0; c<s.ext[2]; ++c) nC+=c*sqrAbs(s.psi(a,b,c));
+  CHECK(std::abs(hana::at_c<0>(calculateExpectationValues<3>(ev,0.,LDO<StateVector,3>{s.psi.constView()})).value-nC)<tol*nC);
+
+}
+
+
+TEST_CASE("Broadcaster: what it returns doesn’t follow the leaf when that changes afterwards — #37", "[composite]")
+{
+  const ThreeSubsystems s;
+  const auto liC{std::get<2>(mode::make(s.ext[2],0.,0.,0.,.7,.5,json::object{}))};
+
+  Broadcaster<3,2> bC{s.ext};
+  auto leaf{term(s.ext[2],1.)};
+  auto lindblad{liC[0]};
+  const auto lifted{bC(leaf)};
+  const auto liftedLindblad{bC(lindblad)};
+  const double rateBefore=calculateRate<3>(liftedLindblad.rate,0.,s.psi);
+
+  leaf*=3.;
+  lindblad.rate=TimeIndependentRate<1>{[] (StateVectorConstView<1>) {return 0.;}};
+
+  auto dpsidt{s.zeros()}, expected{s.zeros()};
+  lifted(0.,s.psi,dpsidt.mutableView(),0.);
+  expectedHamiltonian(s,term(s.ext[2],1.),2,expected);
+  CHECK(distance(dpsidt,expected)<tol);
+  CHECK(calculateRate<3>(liftedLindblad.rate,0.,s.psi)==rateBefore);
+}
 
 
 TEST_CASE("Broadcaster in a system of three subsystems: the rate and the jump of a Lindblad of one of them — #35", "[composite]")

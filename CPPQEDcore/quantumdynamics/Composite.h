@@ -7,7 +7,31 @@
 #include "SliceIterator.h"
 
 
+#include <memory>
+
+
 using namespace quantumdynamics;
+
+
+namespace quantumdynamics::broadcaster_ns {
+
+/// What a lifted descriptor keeps of the leaf it is made from: a copy of its own (#37)
+/**
+ * With a reference to the leaf, broadcasting a temporary, or returning a composite from the function that builds it,
+ * left the lifted descriptor dangling. An rvalue is moved in, an lvalue is copied; owners such as MultiDiagonal are
+ * move-only, and are copied with `copy()`. The copy is shared among the copies of the lifted descriptor, which
+ * therefore stays copyable whatever the leaf is.
+ */
+template <typename S>
+auto own(S&& s)
+{
+  using T=std::decay_t<S>;
+  if constexpr (std::is_lvalue_reference_v<S> && !std::copy_constructible<T>) return std::make_shared<const T>(copy(s));
+  else return std::make_shared<const T>(FWD(s));
+}
+
+} // quantumdynamics::broadcaster_ns
+
 
 /// Lifts the descriptors of a subsystem (Hamiltonian, Lindblads, expectation values) to the full rank
 /**
@@ -18,6 +42,9 @@ using namespace quantumdynamics;
  * of the given extents they are calculated once, here. A state that is itself a slice of a larger one, as when a
  * composite is nested in another one and its Broadcasters meet the slices of the outer one, has other strides, and
  * gets its own offsets (cppqedutils::SliceOffsets).
+ *
+ * A lifted descriptor holds its own copy of what it is made from (#37), so it may outlive both the leaf and the
+ * Broadcaster.
  */
 template <size_t RANK, size_t ... ra> requires ( sizeof...(ra) < RANK )
 struct Broadcaster
@@ -38,23 +65,23 @@ struct Broadcaster
 
       .label{l.label} ,
 
-      .jump{ [o=offsets,&l] (double t, StateVectorView<RANK> psi) {
-        for (auto&& psiElem : sliceRange<retainedAxes>(psi,o(psi))) applyJump(l.jump,t,psiElem);
+      .jump{ [o=offsets,jump=l.jump] (double t, StateVectorView<RANK> psi) {
+        for (auto&& psiElem : sliceRange<retainedAxes>(psi,o(psi))) applyJump(jump,t,psiElem);
       } } ,
 
       // the slices have the rank of the subsystem (#35)
-      .rate{ [&l] (double t, StateVectorConstView<RANK> psi) {
+      .rate{ [rate=l.rate] (double t, StateVectorConstView<RANK> psi) {
         return partialTrace<retainedAxes,RANK>(LDO<StateVector,RANK>{psi},
-                                               [&] (StateVectorConstView<RRANK> psiElem) {return calculateRate(l.rate,t,psiElem); },
+                                               [&] (StateVectorConstView<RRANK> psiElem) {return calculateRate(rate,t,psiElem); },
                                                std::plus{} );
       } } ,
 
       // row offsets fastest, as in storage (#90)
-      .superoperator{ [o=MatrixOffsets{},&l] (double t, DensityOperatorConstView<RANK> rho, DensityOperatorView<RANK> drhodt) {
+      .superoperator{ [o=MatrixOffsets{},superoperator=l.superoperator] (double t, DensityOperatorConstView<RANK> rho, DensityOperatorView<RANK> drhodt) {
         const auto& matrixOffsets{o(rho)};
         for ( auto&& [rho,drhodt] : std::views::zip( sliceRange<extendedAxes<retainedAxes,RANK>>(rho,matrixOffsets),
                                                      sliceRange<extendedAxes<retainedAxes,RANK>>(drhodt,matrixOffsets) ) )
-          applySuperoperator<RRANK>(l.superoperator,t,rho,drhodt) ;
+          applySuperoperator<RRANK>(superoperator,t,rho,drhodt) ;
       } }
 
     };
@@ -69,23 +96,22 @@ struct Broadcaster
   }
 
 
-  // TODO: taking S here as const reference is inconsistent with the definitions of the hamiltonian and expectation_values concepts
-  template<typename S>
-  auto operator() (const S& s)
+  /// A Hamiltonian or a set of expectation values of the subsystem: moved in if an rvalue, copied otherwise (#37)
+  template<typename S> requires ( hamiltonian<std::decay_t<S>,RRANK> || expectation_values<std::decay_t<S>,RRANK> )
+  auto operator() (S&& s)
   {
-    if      constexpr (hamiltonian<S,RRANK>)
-      return [o=offsets,&s] ( double t, StateVectorConstView<RANK> psi, StateVectorView<RANK> dpsidt, double t0 ) {
+    if constexpr (hamiltonian<std::decay_t<S>,RRANK>)
+      return [o=offsets,s=broadcaster_ns::own(FWD(s))] ( double t, StateVectorConstView<RANK> psi, StateVectorView<RANK> dpsidt, double t0 ) {
         const auto& sliceOffsets{o(psi)};
         for ( auto&& [psi,dpsidt] : std::views::zip( sliceRange<retainedAxes>(psi,sliceOffsets), sliceRange<retainedAxes>(dpsidt,sliceOffsets) ) )
-          applyHamiltonian(s,t,psi,dpsidt,t0);
+          applyHamiltonian(*s,t,psi,dpsidt,t0);
       };
-    else if constexpr (expectation_values<S,RRANK>)
-      return [&s] ( double t, lazy_density_operator<RANK> auto matrix) {
+    else
+      return [s=broadcaster_ns::own(FWD(s))] ( double t, lazy_density_operator<RANK> auto matrix) {
         return partialTrace<retainedAxes,RANK>( matrix,
-                                                [&] (auto psiElem) {return calculateExpectationValues<RRANK>(s,t,psiElem); },
+                                                [&] (auto psiElem) {return calculateExpectationValues<RRANK>(*s,t,psiElem); },
                                                 plusTDP{} );
       };
-    else static_assert(always_false<S>::value, "Unsupported type in Broadcaster");
   }
 
 };
