@@ -54,7 +54,7 @@ Three things fix the requirements.
 | Autostop | | M4: #60 |
 | Motional degree of freedom, exact kinetic propagation | | M5: #63 |
 | Criterion: benchmarking tests | framework benchmarks against three frameworks (D4), in the repository | M7: #80, #53, #56; M3: #91 |
-| Criterion: an example application in detail | three example executables (D3), the multilevel system for the third | M7: #99, #101 |
+| Criterion: an example application in detail | the ion in a trap and a cavity, in detail, and two more examples in an appendix (D3); the multilevel system for the ion | M7: #99, #101 |
 | Criterion: programming standards throughout the source | no dead code, no stubs, the remaining defects | M7: #54, #62, #55, #61 |
 | Criterion: complete documentation | install, run, tutorials, API | M6: #64 |
 | Criteria: context, added value, need | the manuscript: v2, QuTiP, QuantumOptics.jl, Qiskit Dynamics; the cluster niche; physics published with v2 | manuscript |
@@ -97,13 +97,14 @@ closed.
 
 - **D1. Authors and acknowledgements.** András alone, as for Paper 1, with Claude's assistance acknowledged.
 - **D2. The motional degree of freedom is in the first submission.**
-- **D3. Three example applications** (#99):
-  1. the photon-blockade breakdown of the driven Jaynes–Cummings model, in detail: single trajectories, an
-     ensemble, the master equation at a small cutoff, and a parameter sweep as a job array;
-  2. a cavity with moving atoms;
-  3. a multilevel ion with harmonic motion in a trap, coupled to a cavity (v2's ⁴⁰Ca⁺ script: eight levels, a
-     phonon mode and a cavity mode). It needs the multilevel system and its coupling ported from v2 (#101),
-     which was on no milestone, and three subsystems (#35, #36).
+- **D3. Three example applications** (#99), the first in the main text, the other two in an appendix:
+  1. a moving multilevel ion in a trap, coupled to a cavity, in detail. It is the most interesting one, and
+     the one relevant to experimentalists (v2's ⁴⁰Ca⁺ script: eight levels, a phonon mode for the harmonic
+     motion, and a cavity mode). It needs the multilevel system and its coupling ported from v2 (#101), which
+     was on no milestone, and three subsystems (#35, #36);
+  2. appendix: the photon-blockade breakdown of the driven Jaynes–Cummings model (single trajectories, an
+     ensemble, the master equation at a small cutoff, a parameter sweep as a job array);
+  3. appendix: a cavity with moving atoms.
 - **D4. Benchmarks against QuTiP, QuantumOptics.jl and Qiskit Dynamics**, all three (#80): time to solution at
   equal accuracy against the dimension of the Hilbert space, on the two machines of Paper 1. Paper 1 says its
   comparison "is one of formats […] and not one of frameworks", so this paper is where frameworks are
@@ -121,7 +122,8 @@ closed.
 
 1. ~~S1: #32 (H_eff misses the identity term), #43 (continuation restarts from t = 0).~~ Done 2026-12-19,
    together with #33, #40 and #48, which the two fixes needed.
-2. S2: #31, #35, #36, #44.
+2. ~~S2: #31, #35, #36, #44.~~ Done 2026-12-19. With #31 the tolerances act as documented, so every result
+   changed within the old tolerance, and the `jc_qjmc` reference was regenerated.
 3. S3 and S4: #37, #38, #45–#47, #49, #50, #39, #41; bit-exact continuation (#95, #96).
 4. The physics tests grow with each fix (#52): Mode (coherent state, thermal state), Qbit (Rabi
    oscillations), Jaynes–Cummings (vacuum Rabi splitting), the random streams.
@@ -174,8 +176,8 @@ wave packet (interaction against Schrödinger picture), oscillation in a lattice
    session, and a script that generates the paper's tables from them (#80, #53), against the three
    frameworks of D4. The trajectory cases can start after Phase 1, Master after Phase 2, the picture after
    Phase 3.
-3. The three example applications of D3, with the scripts for their figures (#99). The third needs the
-   multilevel system first (#101).
+3. The three example applications of D3, with the scripts for their figures (#99). The ion, which the main
+   text presents, needs the multilevel system first (#101).
 
 ✔ Every number and figure of the manuscript is generated from results in the repository.
 
@@ -221,8 +223,8 @@ the code.
 
 - **The motional degree of freedom is the long pole.** It is decided to be in (D2), so a slip there moves the
   submission.
-- **D3 and D4 widen the path.** The third example brings the multilevel system (#101), which was on no
-  milestone, and a third framework to benchmark against means a third set of equivalent models to set up
+- **D3 and D4 widen the path.** The example of the main text, the ion, brings the multilevel system (#101),
+  which was on no milestone, so that port is now on the way to the submission, and a third framework to benchmark against means a third set of equivalent models to set up
   and check.
 - **The framework benchmarks may not flatter.** Paper 1 found the format "not a large speed-up for every
   application". If the comparison with QuTiP and QuantumOptics.jl is close, the case rests on the workflow:

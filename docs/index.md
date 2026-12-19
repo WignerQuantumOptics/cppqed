@@ -595,10 +595,12 @@ Broadcaster<2,1> bM{psi.extents};  // mode on axis 1
 - **`Lindblad<RRANK>` → `Lindblad<RANK>`** — dedicated `operator()`:
   - `jump`: iterates `sliceRange<retainedAxes>` over `psi`, applies `applyJump` to each slice
   - `rate`: uses `partialTrace` with `calculateRate` as the per-slice function
-  - `superoperator`: lazily populates `matrixOffsets` on first call using the `extendedAxes` diagonal slice pattern, then zips `sliceRange<extendedAxes<retainedAxes,RANK>>` over both `rho` and `drhodt`
+  - `superoperator`: zips `sliceRange<extendedAxes<retainedAxes,RANK>>` over both `rho` and `drhodt`, the slices being the blocks of the density operator in the row and column indices of the subsystem
 - **`Liouvillian<RRANK>` → `Liouvillian<RANK>`** — transforms each `Lindblad` in the vector via the above
 
-Status: compiles, and is used by the reference executable and by `tests/unit/testSlicing.cc`. Known defects: the rate lambda has the wrong rank, so a three-subsystem QJMC does not compile ([#35](https://github.com/WignerQuantumOptics/cppqed/issues/35)); the offsets assume a contiguous array, so nesting across ranks touches the wrong elements ([#36](https://github.com/WignerQuantumOptics/cppqed/issues/36)); the lambdas capture the leaf descriptors by reference ([#37](https://github.com/WignerQuantumOptics/cppqed/issues/37)).
+**The offsets of the slices come from the state at hand.** They depend on its strides. A whole state has the strides that follow from its extents, and for these the offsets are calculated once, when the `Broadcaster` is constructed. But when a composite is nested in another one, its Broadcasters are called with slices of the outer state, which have the strides of that larger array. The lifted descriptors therefore ask a `SliceOffsets` object (`SliceIterator.h`) for the offsets of the view they are called with, and it recalculates them only when the extents or strides differ from those of the previous call. `partialTrace` likewise derives its offsets from the view, for state vectors and for density operators (where a slice is diagonal in the dummy indices, so a step along a dummy axis moves by the strides of its row and its column index).
+
+Status: used by the reference executable; tested in `tests/unit/testSlicing.cc` and `tests/unit/testComposite.cc`, the latter in a system of three subsystems and for a composite nested in another one, for all five lifted descriptors. Known defect: the lambdas capture the leaf descriptors by reference, so these have to outlive what the Broadcaster returns ([#37](https://github.com/WignerQuantumOptics/cppqed/issues/37)).
 
 ### 6.4 JaynesCummings.h — Cavity-Atom Interaction
 
@@ -767,8 +769,7 @@ int main(int argc, const char* argv[])
 The complete list is the [issue tracker](https://github.com/WignerQuantumOptics/cppqed/issues), where every bug carries a severity label. The ones that change results or runs today:
 
 - **`Master.h` does not compile** — it uses the API removed in 2024 ([#26](https://github.com/WignerQuantumOptics/cppqed/issues/26)); see §4.4.2.
-- **The ODE tolerances are swapped** — `--epsRel` and `--epsAbs` act on each other's tolerance ([#31](https://github.com/WignerQuantumOptics/cppqed/issues/31)).
-- **Run control**: unknown command-line options only produce a warning ([#44](https://github.com/WignerQuantumOptics/cppqed/issues/44)); the default `--dc 10` overrides `--Dt` and `--NDt` ([#45](https://github.com/WignerQuantumOptics/cppqed/issues/45)).
+- **Run control**: the default `--dc 10` overrides `--Dt` and `--NDt` ([#45](https://github.com/WignerQuantumOptics/cppqed/issues/45)).
 - **`AutostopHandlerGeneric`** in `Trajectory.h`: uses `std::ranges::fill`, arithmetic, and `abs()` directly on `TDP` — assumes `TDP` is a homogeneous numeric range like `std::valarray<dcomp>`. Broken when `TDP` is a Hana tuple of labelled `slv_ns::_` values (the current representation). This is a half-finished update: the TDP type was upgraded from `std::valarray` to a labelled Hana tuple, but `AutostopHandlerGeneric` was not updated to match. Workaround: pass `observerNoOp` explicitly to `run()`. Fix: either make `AutostopHandlerGeneric` work with Hana tuples via `hana::for_each`, or flatten TDP to `std::valarray<double>` before passing to it.
 - **`quantumtrajectory::run` default observer**: the default argument `AH&& observer = trajectory::observerNoOp` is dead code — C++ template deduction does not consider default arguments, so `AH` cannot be deduced and the caller must always pass the observer explicitly. The default should be removed to avoid confusion.
 
@@ -809,8 +810,8 @@ A clean, comprehensive test suite is a prerequisite for both confident developme
 
 - **cppqed-multidiagonal** has its own Catch2 v3 suite: the arrays, the complex helpers, and the operator algebra against dense matrices. Its CI runs it in Debug and Release on GCC and Clang, with sanitizers and with a downstream consumer project.
 - **C++QED** (`tests/`, run by `ctest` and by CI):
-  - `tests/unit/` (target `cppqedTests`, Catch2 v3): the Mode, Qbit and Spin operators against dense matrices; the non-Hermitian Hamiltonians of Mode and Qbit against their jump operators, and thermal equilibrium of both along a trajectory; the slice order, and slicing, broadcasting and `partialTrace` of views with an offset of their own; the framework headers compiled into two translation units, which catches non-inline definitions.
-  - `tests/regression/`: `jc_qjmc` against a stored reference trajectory; and its continuation from the state file (a killed job resubmitted, and the cases in which a run must refuse to continue).
+  - `tests/unit/` (target `cppqedTests`, Catch2 v3): the Mode, Qbit and Spin operators against dense matrices; the non-Hermitian Hamiltonians of Mode and Qbit against their jump operators, and thermal equilibrium of both along a trajectory; the `Broadcaster` in a system of three subsystems and nested in another one; the tolerances of the ODE engine; the slice order, and slicing, broadcasting and `partialTrace` of views with an offset of their own; the framework headers compiled into two translation units, which catches non-inline definitions.
+  - `tests/regression/`: `jc_qjmc` against a stored reference trajectory; its continuation from the state file (a killed job resubmitted, and the cases in which a run must refuse to continue); and that an unknown option stops the run.
 
 Still missing is most of the physics layer (§7.6.4). The rest of this section is the plan, with v2's suite as the model.
 
@@ -919,7 +920,7 @@ The main framework paper, citing Paper 1 for the `MultiDiagonal` component.
 2. **Core contribution** — C++20 concepts + ranges + Hana enables a functional rewrite that preserves the compile-time performance advantage while being far more readable and composable
 3. **Key design ideas:** `retainedAxes` as NTTPs and the slice machinery; `LDO` laziness and TAG dispatch; reuse of state-vector operations for density matrix evolution via $H/i$ convention; lazy ensemble averaging chain; unified parameter/JSON machinery; continuous interaction-picture reset as a numerically critical method; first-class MDoF support with exact kinetic propagation; `run()` capabilities (checkpointing, autostopping, adaptive output density); parallel-safe PRNG (`pcg64` with independent stream parameters)
 4. **Benchmarks** — against QuTiP, QuantumOptics.jl and Qiskit Dynamics, with the dimension of the Hilbert space
-5. **Examples** — the photon-blockade breakdown of the driven Jaynes–Cummings model in detail; a cavity with moving atoms; a multilevel ion with harmonic motion in a trap, coupled to a cavity
+5. **Examples** — in detail, a moving multilevel ion in a trap, coupled to a cavity; in an appendix, the photon-blockade breakdown of the driven Jaynes–Cummings model, and a cavity with moving atoms
 
 **Prerequisites before submission** (the path to them is laid out in [`dev/paper/roadmap.md`](https://github.com/WignerQuantumOptics/cppqed/blob/v3/dev/dev/paper/roadmap.md); tracked in milestone M7 and epic [#97](https://github.com/WignerQuantumOptics/cppqed/issues/97)):
 - Paper 1 published (or at least submitted)

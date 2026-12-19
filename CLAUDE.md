@@ -142,6 +142,10 @@ cmake --build build --target <executable>
   - `Broadcaster<RANK, ra...>` lifts rank-|ra| descriptors to RANK.
   - Hamiltonians and ExpectationValues are recursive Hana sequences, so nesting
     composites works to any depth.
+  - The offsets of the slices depend on the strides of the state. A Broadcaster nested in another one
+    is called with slices of the outer state, so the lifted descriptors take the offsets from the view at
+    hand (`SliceOffsets`, cached per extents and strides; `partialTrace` computes them from the view).
+    Never compute slice offsets from the extents alone outside the constructor (#36).
   - Liouvillians are flat `std::vector<Lindblad<RANK>>`; nest them by broadcast plus
     concatenation.
   - Slices come in memory order, first dummy axis fastest, so consecutive slices are
@@ -154,6 +158,8 @@ cmake --build build --target <executable>
 - **Parameters.**
   - `Pars` structs register through `add(mod, op, tjc, "Title", _("name","desc",default,binding), …)`.
   - `mod` suffixes namespace the options (`--cutoffm`, `--deltaq`).
+  - An option the executable doesn't know, or an argument without an option, stops the run with exit
+    code 1 (#44): a typo must not run a job array with defaults.
   - `noJSON` excludes initial conditions from the system descriptor.
 - **run() is the production interface.**
   - Options: `--T`/`--NDt`, `--Dt`/`--dc`, `--o`, `--sdf`, `--initialFileName`,
@@ -198,8 +204,6 @@ Other known problems:
     code because template deduction ignores defaults.
 - `quantumdynamics::concatenate` fails with non-constexpr arguments. Concatenate Liouvillians
   manually.
-- `Broadcaster` computes its offsets from the extents alone, i.e. for a contiguous array
-  (B9, #36). A Broadcaster nested across ranks on a sub-view touches the wrong elements.
 - Stubs:
   - `compose()` in Hamiltonian.h (interactions across composite boundaries)
   - `broadcastFor`
@@ -249,6 +253,9 @@ Later or under discussion, so **don't start these unasked**:
     with an offset of its own
   - `testDissipation.cc`: the non-Hermitian Hamiltonians of Mode and Qbit against their jumps and rates
     (#32), and thermal equilibrium of both along a trajectory run in memory
+  - `testComposite.cc`: every descriptor a Broadcaster lifts, in a system of three subsystems (#35) and
+    for a composite nested in another one (#36), against the leaf applied to slices built by hand
+  - `testODE.cc`: the relative and the absolute tolerance of the ODE engine, each acting as its own (#31)
   - `testHeaders.cc`, compiled twice as two translation units, so a non-inline
     definition in a framework header fails the link (#51). Keep framework headers
     ODR-clean: `inline` or templates only.
@@ -256,7 +263,8 @@ Later or under discussion, so **don't start these unasked**:
   Regenerate the reference only for an intended change of results, and say so in the
   commit message. `continuation.py` emulates a killed job by cutting the files of a finished run, and
   checks that the resubmitted run gives the data lines of an uninterrupted one, and that a run without a
-  usable state refuses to continue (#43, #48).
+  usable state refuses to continue (#43, #48). `unknownOptions.py` checks that a misspelt option or a stray
+  argument stops the run (#44).
 - Findings ledger: new findings get a GitHub issue; cite `#N` in the test name and the
   commit message. `[!mayfail]` marks a test that documents an open issue, and goes when
   the fix lands.
