@@ -210,7 +210,7 @@ struct MakeControlledErrorStepper<bno::controlled_runge_kutta<ErrorStepper>>
   static auto _(double epsRel, double epsAbs)
   {
     return ControlledErrorStepperWrapper<bno::controlled_runge_kutta<ErrorStepper>>{
-      make_controlled(epsRel,epsAbs,ErrorStepper{}),epsRel,epsAbs};
+      make_controlled(epsAbs,epsRel,ErrorStepper{}),epsRel,epsAbs}; // Boost.Odeint takes the absolute tolerance first (#31)
   }
 
   template <typename P>
