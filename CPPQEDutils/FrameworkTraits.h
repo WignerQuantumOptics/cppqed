@@ -108,7 +108,11 @@ template<class Archive>
 void load(Archive& ar, ::cppqedutils::LogTree& l, unsigned int) {
   std::string s;
   ar & s ;
-  l=::cppqedutils::json::parse(s).as_object();
+  // Numbers are parsed in the precise mode. The default, faster one may return a double that is one unit in the last
+  // place off, and a log that is read and written again at every continuation would keep changing (#95)
+  ::cppqedutils::json::parse_options options;
+  options.numbers=::cppqedutils::json::number_precision::precise;
+  l=::cppqedutils::json::parse(s,{},options).as_object();
 }
 
 } // boost::serialization
