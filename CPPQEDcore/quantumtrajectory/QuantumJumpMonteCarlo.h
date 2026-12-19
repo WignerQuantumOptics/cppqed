@@ -262,12 +262,12 @@ struct QuantumJumpMonteCarlo<qjmc::Algorithm::integrating,RANK,HA,EV,OE,RandomEn
     else if ( q.bisect_.n1 < q.normAt_-q.normTol_ ) {
       if (isBisecting) ++q.bisect_.iter;
       else q.bisect_.dtTryBefore=q.oe.dtTry; // bisecting starts right here
-      step( q, q.bisect_.deltaT(q.normAt_), true );
+      res=step( q, q.bisect_.deltaT(q.normAt_), true ); // the bisection ends in the jump, whose log is to get through (#41)
     }
     else if (isBisecting) { // in this case the norm is above the interval, which needs special treatment only when bisecting
                        // otherwise it simply means that we haven’t YET reached normAt_
       ++q.bisect_.iter;
-      step( q, q.bisect_.deltaT(q.normAt_), true );
+      res=step( q, q.bisect_.deltaT(q.normAt_), true );
     }
 
     return res;

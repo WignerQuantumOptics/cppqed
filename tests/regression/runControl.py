@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 # Copyright András Vukics 2026. Distributed under the Boost Software License, Version 1.0. (See accompanying file LICENSE.txt)
-"""Which streaming mode the options select (#45), and the order of the digits of --streamSwitch (#46).
+"""Which streaming mode the options select (#45), the order of the digits of --streamSwitch (#46), and the log of the jumps (#41).
 
 usage: runControl.py EXECUTABLE
 
 --dc has a nonzero default. An interval given with --Dt or --NDt must select Dt mode all the same, and given together
 with a nonzero --dc it is a contradiction that stops the run.
 """
+import json
 import os
 import subprocess
 import sys
@@ -102,10 +103,26 @@ def stream_switch_digits(executable):
     check(has('1110') == (3, False, True), 'the rightmost digit must switch off the intro')
 
 
+def jumps_are_logged(executable):
+    """With the log underway switched on, every jump of the outro has its line, in dc mode with any dc and in Dt mode."""
+    for mode in (['--dc', '1'], ['--dc', '5'], ['--Dt', '0.25']):
+        for name in ('out', 'out.state'):
+            if os.path.exists(name):
+                os.remove(name)
+        check(run(executable, '--T', '5', '--streamSwitch', '1111', *mode).returncode == 0, f"the run with {' '.join(mode)} failed")
+        text = lines()
+        outro = json.loads([l for l in text if l.startswith('# OUTRO: ')][0][len('# OUTRO: '):])
+        jumps = len(outro['QJMC']['Jump trajectory'])
+        logged = sum(l.count('"jump"') for l in text if l.startswith('#') and not l.startswith('# OUTRO: '))
+        check(jumps > 3, f"only {jumps} jumps with {' '.join(mode)}: the case tests nothing")
+        check(logged == jumps, f"{' '.join(mode)}: {logged} jumps logged underway, {jumps} in the outro")
+
+
 def main():
     executable = os.path.abspath(sys.argv[1])
     failed = 0
-    for scenario in (dt_selects_dt_mode, ndt_selects_dt_mode, dc_zero_as_before, dc_mode_by_default, dc_with_dt_is_refused, stream_switch_digits):
+    for scenario in (dt_selects_dt_mode, ndt_selects_dt_mode, dc_zero_as_before, dc_mode_by_default, dc_with_dt_is_refused, stream_switch_digits,
+                     jumps_are_logged):
         with tempfile.TemporaryDirectory() as directory:
             os.chdir(directory)
             try:

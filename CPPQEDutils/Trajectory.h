@@ -32,8 +32,7 @@ concept adaptive_steppable = adaptive_time_keeper<T> && requires (T&& t, double 
 
 
 
-/// advances for exactly time `deltaT`
-/** TODO: in-trajectory log from eg. QJMC is not put through here for some reason */
+/// advances for exactly time `deltaT`, and returns the logs of the steps that have one (e.g. a quantum jump)
 auto advance(adaptive_steppable auto& traj, double deltaT)
 {
   json::array res;
@@ -422,7 +421,6 @@ TrajectoryFileAlignment alignTrajectoryFileWithState(const std::string& trajecto
 /// OK, but then it again becomes questionnable what the added value of trajectories are
 
 /// The most general run function
-/** TODO: in-trajectory log in dc-mode will not appear for dc>1 */
 template < RunLengthType RLT, StreamFreqType SFT, uniform_step TRAJ >
 requires ( ( SFT==StreamFreqType::DT_MODE || adaptive<TRAJ> ) && ( RLT==RunLengthType::T_MODE || SFT==StreamFreqType::DT_MODE ) )
 auto

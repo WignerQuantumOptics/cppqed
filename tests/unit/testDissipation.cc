@@ -148,6 +148,22 @@ TEST_CASE("QJMC: the initial state is normalized, and its norm recorded — #38"
 }
 
 
+TEST_CASE("QJMC: a step that ends in a jump returns the log of the jump, also when it is found by bisection — #41", "[qjmc]")
+{
+  const auto [cutoff,ha,li,ev,descr]=mode::make(25,0.,0.,0.,1.,1.,json::object{});
+  auto op=optionParser();
+  Pars p{op};
+  auto traj{qjmc::make<qjmc::Algorithm::integrating,ODE_EngineBoost>(ha,li,ev,json::object{},mode::fock(0,cutoff),p)};
+
+  size_t logged=0;
+  while (getTime(traj)<20.) logged+=step(traj,20.-getTime(traj)).contains("jump");
+
+  const size_t jumps=logOutro(traj).at("QJMC").as_object().at("Jump trajectory").as_array().size();
+  CHECK(jumps>20);
+  CHECK(logged==jumps);
+}
+
+
 TEST_CASE("Mode: started from vacuum, a thermal mode reaches ⟨n⟩ = n_th along a trajectory — #32", "[mode][qjmc][physics]")
 {
   const double kappa=1., nTh=1.;
