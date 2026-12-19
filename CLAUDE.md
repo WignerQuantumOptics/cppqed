@@ -154,6 +154,9 @@ cmake --build build --target <executable>
     including in the submdspan rebuild (#78).
   - ExactPropagators are not composed: each leaf contributes one, broadcast to the full
     rank.
+- **ODE engine.** After every step the state is checked to be finite, since Boost.Odeint accepts a step
+  with NaN in it; FSAL steppers are refused at compile time, because the trajectories change the state
+  between steps (jump, renormalization, picture reset) (#49).
 - **RNG.** Use `pcg64` with independent stream ordinals for ensembles. **Never use
   `std::mt19937` with seed+i.**
 - **Parameters.**
@@ -162,6 +165,8 @@ cmake --build build --target <executable>
   - An option the executable doesn't know, or an argument without an option, stops the run with exit
     code 1 (#44): a typo must not run a job array with defaults.
   - `noJSON` excludes initial conditions from the system descriptor.
+  - popl keeps the address of every bound member, so `Pars` structs are neither copyable nor movable
+    (#50): delete the copy operations in every new root of such structs.
 - **run() is the production interface.**
   - Options: `--T`/`--NDt`, `--Dt`/`--dc`, `--o`, `--sdf`, `--initialFileName`,
     `--streamSwitch`, `--precision`.
@@ -172,6 +177,9 @@ cmake --build build --target <executable>
     digits from left to right (#46).
   - Runs continue automatically from `<o>.state`, and every output file documents itself.
   - Keep state files binary-exact; continuation requires full precision.
+  - A run that cannot go on throws. Nothing in `main` catches: the terminate handler in
+    `CPPQEDutils/UncaughtException.cc` prints the message alone and exits with code 1 (#102). Don't call
+    `abort()` or print-and-continue for such cases, and keep messages self-contained.
   - A run continues when its output exists. It then needs a complete state record, and the output is cut
     back to the data line of that state, found by time and dtDid at `--precision` (#43, #48). Without a
     state, or with one that isn't at a line of the output, the run stops with an error. Never let it fall
@@ -215,7 +223,6 @@ Other known problems:
   - `broadcastFor`
   - `Placeholder` slicing beyond RANK==2
   - `InitializeEnsembleFromArrayOnlyArchive`
-- In-trajectory log in DC mode doesn't work for `dc > 1`.
 - Continuation is not bit-exact yet: the QJMC log goes through JSON text, which Boost.JSON
   parses imprecisely by default (#95), and in Dt mode the output times accumulate `t += Dt`
   while the end of a run is clipped to T (#96).
@@ -258,12 +265,14 @@ Later or under discussion, so **don't start these unasked**:
   - `testSlicing.cc`: slice order, and slicing, broadcasting and `partialTrace` of a view
     with an offset of its own
   - `testDissipation.cc`: the non-Hermitian Hamiltonians of Mode and Qbit against their jumps and rates
-    (#32), thermal equilibrium of both along a trajectory run in memory, and the normalization of the
-    initial state (#38)
+    (#32), thermal equilibrium of both along a trajectory run in memory, the normalization of the
+    initial state (#38), and that a step ending in a jump returns its log (#41)
   - `testComposite.cc`: every descriptor a Broadcaster lifts, in a system of three subsystems (#35) and
     for a composite nested in another one (#36), against the leaf applied to slices built by hand; and
     that what is lifted owns its leaf (#37)
-  - `testODE.cc`: the relative and the absolute tolerance of the ODE engine, each acting as its own (#31)
+  - `testODE.cc`: the relative and the absolute tolerance of the ODE engine, each acting as its own (#31);
+    a first step backward, a state that is not finite, and that FSAL steppers are refused (#49)
+  - `testPars.cc`: `Pars` structs can't be copied or moved, and parsing writes into them (#50)
   - `testHeaders.cc`, compiled twice as two translation units, so a non-inline
     definition in a framework header fails the link (#51). Keep framework headers
     ODR-clean: `inline` or templates only.
@@ -272,8 +281,9 @@ Later or under discussion, so **don't start these unasked**:
   commit message. `continuation.py` emulates a killed job by cutting the files of a finished run, and
   checks that the resubmitted run gives the data lines of an uninterrupted one, and that a run without a
   usable state refuses to continue (#43, #48). `unknownOptions.py` checks that a misspelt option or a stray
-  argument stops the run (#44), and `runControl.py` which streaming mode the options select (#45) and the
-  digits of `--streamSwitch` (#46).
+  argument stops the run (#44), and `runControl.py` which streaming mode the options select (#45), the
+  digits of `--streamSwitch` (#46), and that every jump is logged underway (#41). A refused run is expected
+  to exit with code 1 (#102).
 - Findings ledger: new findings get a GitHub issue; cite `#N` in the test name and the
   commit message. `[!mayfail]` marks a test that documents an open issue, and goes when
   the fix lands.
@@ -307,6 +317,8 @@ textbook commutators.
     multidiagonal.
   - The unitaries they generate (displacement, squeezing) are **not**. The developer
     guide (§7.9) and README state this correctly; keep it that way.
+  - A subsystem streams the expectation value of its *lowering* operator as its complex one: ⟨a⟩ for
+    Mode, ⟨σ⟩ = ρ₁₀ for Qbit (#39). Keep new subsystems to this, so that phases compare across subsystems.
 
 ## Working rules (Wigner Research Centre institutional policy)
 

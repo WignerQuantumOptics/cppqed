@@ -126,6 +126,11 @@ Adaptive ODE engine wrapping Boost.Odeint. Provides the free function `step(engi
 
 Notable: `nextDtTryCorrectionFactor` patches a subtle numerical issue where tiny completion steps would corrupt the adaptive stepsize controller.
 
+Three safeguards of `step()` and `ode::Base`:
+- After every step the state is checked to be finite, and the integration stops with an error otherwise. Boost.Odeint's error control accepts a step with NaN in it (no comparison with NaN holds), so a run would otherwise stream NaNs to its end.
+- A step in the direction opposite to the previous one tries the size of that one; if no step was done yet, it turns the initial trial step around.
+- “First same as last” steppers (e.g. Dormand–Prince 5) are refused at compile time (`ode::non_fsal_stepper`): they keep the last derivative of a step for the next one, and the trajectories change the state in between (a quantum jump, renormalization, the return from the interaction picture).
+
 ### 3.4 Trajectory.h
 
 Generic time-evolution driver, entirely decoupled from physics. Concept hierarchy:
@@ -196,7 +201,7 @@ State files are uncompressed binary archives (bzip2 compression was removed in M
 
 #### 3.4.2 HPC/HTC Production Workflow
 
-A typical production run: compile once, submit a job array where each job varies `--o jobN.out` and some physical parameters. Each job streams data to its own file and writes its state to `jobN.out.state`: when the run ends, and with `--sdf N` also at every Nth output. A run that ended normally is continued by resubmitting it with a larger `--T`. A job killed mid-run can be resubmitted as it is when it saved its state on the way (`--sdf N`): the output is usually ahead of the last saved state, so the run cuts it back to the line of that state (found by its time and timestep, hence with the same `--precision`) and computes the rest again, which gives the data lines of an uninterrupted run. With the default `--sdf 0` a killed job leaves no state, and the resubmitted run stops with an error instead of starting again from t = 0 and appending: remove the output to start over. It stops likewise when the state doesn't belong to the output. A new run starts a new `.state` file. Once autostopping is restored (§7.1), it will terminate the job cleanly at steady state without a wall-time kill. For QJMC parameter studies, each job runs with `nTraj=0` (single trajectory); post-processing averages results across jobs.
+A typical production run: compile once, submit a job array where each job varies `--o jobN.out` and some physical parameters. Each job streams data to its own file and writes its state to `jobN.out.state`: when the run ends, and with `--sdf N` also at every Nth output. A run that ended normally is continued by resubmitting it with a larger `--T`. A job killed mid-run can be resubmitted as it is when it saved its state on the way (`--sdf N`): the output is usually ahead of the last saved state, so the run cuts it back to the line of that state (found by its time and timestep, hence with the same `--precision`) and computes the rest again, which gives the data lines of an uninterrupted run. With the default `--sdf 0` a killed job leaves no state, and the resubmitted run stops with an error instead of starting again from t = 0 and appending: remove the output to start over. It stops likewise when the state doesn't belong to the output. A new run starts a new `.state` file. Whenever a run stops for such a reason (also contradictory or unknown options, an initial state without norm, a state that is no longer finite), the executable prints the reason alone on the standard error and exits with code 1, without a core dump: an exception that nothing catches is turned into that by a terminate handler of the framework (`UncaughtException.cc`), so no `main` has to do it. Once autostopping is restored (§7.1), it will terminate the job cleanly at steady state without a wall-time kill. For QJMC parameter studies, each job runs with `nTraj=0` (single trajectory); post-processing averages results across jobs.
 
 The introduction written by `streamSwitch[0]` records the full command line and all system parameters — every output file is fully self-documenting for reproducibility.
 
@@ -208,7 +213,6 @@ The introduction written by `streamSwitch[0]` records the full command line and 
 - The `observer` callback receives each TDP at streaming time — `AutostopHandlerGeneric` is the intended default (currently broken, §7.1); custom observers can be passed for e.g. online analysis
 
 **Open items:**
-- In-trajectory log in DC mode doesn't work for `dc > 1`
 - TODO at line 349: unify observer, datastreamer, TDP calculation, `DataStream` return, and state streaming into a single `OBSERVER` concept
 - `Read/WriteState` and `readViaSStream/writeViaSStream` will be partially superseded by the planned serialization modernization: array data moves to HDF5, small binary state (ODE/RNG) stays binary, metadata moves to JSON/HDF5 attributes — binary precision for continuation is a hard requirement that rules out JSON for state data
 
@@ -351,6 +355,7 @@ The correct choice is **`pcg64`** (Permuted Congruential Generator), which suppo
 - Evolves under non-Hermitian $H_\text{eff}/i$ (norm decays continuously, encoding integrated jump probability)
 - Samples random threshold `normAt_`; when `normSqr(psi) < normAt_`, a jump occurs
 - Bisects to find the exact jump time via `bisect_` struct (bracketing interval `[t0,t1]` with norms `[n0,n1]`)
+- The step that ends in a jump returns the log of the jump, also when the jump was found by bisection; with the log underway switched on (`--streamSwitch`), every jump has its line in the output, in dc mode with any `dc` and in Dt mode
 - More accurate — jump time is exact to within `normTol`
 - The norm is counted from 1: the initial state is normalized when the trajectory is constructed, and its norm goes into the intro as `normOfInitialState` (a truncated coherent state shows there how much the cutoff lost). A state without norm is refused
 
@@ -440,7 +445,7 @@ The parameter system is built on top of [popl](https://github.com/badaix/popl) a
 
 ### 5.1 What popl provides
 
-Basic command-line parsing: register options with names, descriptions, defaults, and bindings, then call `parse()`. C++QED wraps this in `optionParser()` (which adds `--help` and `--version` switches) and `parse()` (which also records the full command line in `parsedCommandLine` for logging).
+Basic command-line parsing: register options with names, descriptions, defaults, and bindings, then call `parse()`. popl keeps the address of each bound member, so a `Pars` object can be neither copied nor moved: a copy would be left with its defaults when the command line is parsed. C++QED wraps this in `optionParser()` (which adds `--help` and `--version` switches) and `parse()` (which also records the full command line in `parsedCommandLine` for logging).
 
 ### 5.2 What the Framework Adds
 
@@ -571,7 +576,7 @@ Here $\tfrac12\sum_k J_k^\dagger J_k = \gamma_-|1\rangle\langle1| + \gamma_+|0\r
 
 Lindblads: `loss(gamma_m)`, `gain(gamma_p)`, dephasing (commented out).
 
-`expectationValues`: population of ground state and polarization $\langle\sigma_+\rangle = \rho_{01}$ (note: Mode's ladder-operator average is $\langle a\rangle$, the opposite convention).
+`expectationValues`: population of the lower state and polarization $\langle\sigma\rangle = \rho_{10}$, with $\sigma = |0\rangle\langle1|$ the lowering operator. This is the counterpart of the $\langle a\rangle$ that Mode streams as its “ladder operator”, so in a Jaynes–Cummings system the two phases follow the same convention.
 
 `UnaryDiagonalPropagator<> propagator(dcomp z)` **is implemented** in `Qbit.cc` (but not yet used by `qbit::make`):
 ```cpp
@@ -810,7 +815,7 @@ A clean, comprehensive test suite is a prerequisite for both confident developme
 
 - **cppqed-multidiagonal** has its own Catch2 v3 suite: the arrays, the complex helpers, and the operator algebra against dense matrices. Its CI runs it in Debug and Release on GCC and Clang, with sanitizers and with a downstream consumer project.
 - **C++QED** (`tests/`, run by `ctest` and by CI):
-  - `tests/unit/` (target `cppqedTests`, Catch2 v3): the Mode, Qbit and Spin operators against dense matrices; the non-Hermitian Hamiltonians of Mode and Qbit against their jump operators, thermal equilibrium of both along a trajectory, and the normalization of the initial state; the `Broadcaster` in a system of three subsystems and nested in another one, and that what it returns owns its leaf; the tolerances of the ODE engine; the slice order, and slicing, broadcasting and `partialTrace` of views with an offset of their own; the framework headers compiled into two translation units, which catches non-inline definitions.
+  - `tests/unit/` (target `cppqedTests`, Catch2 v3): the Mode, Qbit and Spin operators against dense matrices; the non-Hermitian Hamiltonians of Mode and Qbit against their jump operators, thermal equilibrium of both along a trajectory, the normalization of the initial state, and the log of the jumps; the `Broadcaster` in a system of three subsystems and nested in another one, and that what it returns owns its leaf; the tolerances and the edge cases of the ODE engine; that the `Pars` objects cannot be copied; the slice order, and slicing, broadcasting and `partialTrace` of views with an offset of their own; the framework headers compiled into two translation units, which catches non-inline definitions.
   - `tests/regression/`: `jc_qjmc` against a stored reference trajectory; its continuation from the state file (a killed job resubmitted, and the cases in which a run must refuse to continue); that an unknown option stops the run; and which streaming mode `--dc`, `--Dt` and `--NDt` select.
 
 Still missing is most of the physics layer (§7.6.4). The rest of this section is the plan, with v2's suite as the model.
