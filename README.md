@@ -127,10 +127,10 @@ int main(int argc, const char* argv[])
 Run it from bash as:
 
 ```bash
-./jc_qjmc --T 500 --dc 0 --Dt 1 --o results/probe.out --gamma_mq 0.1 --kappam 0.1 --cutoffm 30 --g 5.0 --etam 10.
+./jc_qjmc --T 500 --Dt 1 --o results/probe.out --gamma_mq 0.1 --kappam 0.1 --cutoffm 30 --g 5.0 --etam 10.
 ```
 
-`--dc 0` is needed for `--Dt` to take effect, since `--dc` (stream every N ODE steps) defaults to 10 and takes precedence. The qubit's decay rate is `--gamma_mq`; `--help` lists all options.
+`--Dt` streams at intervals of simulated time. Without it, the output comes after every tenth ODE step (`--dc`, denser where the dynamics is fast). The qubit's decay rate is `--gamma_mq`; `--help` lists all options, and an option it doesn't list stops the run.
 
 
 ### Photon blockade breakdown (driven-dissipative Jaynes-Cummings model)

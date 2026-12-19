@@ -124,7 +124,7 @@ closed.
    together with #33, #40 and #48, which the two fixes needed.
 2. ~~S2: #31, #35, #36, #44.~~ Done 2026-12-19. With #31 the tolerances act as documented, so every result
    changed within the old tolerance, and the `jc_qjmc` reference was regenerated.
-3. S3 and S4: #37, #38, #45–#47, #49, #50, #39, #41; bit-exact continuation (#95, #96).
+3. S3 and S4: ~~#37, #38, #45–#47~~ (done 2026-12-19), #49, #50, #39, #41; bit-exact continuation (#95, #96).
 4. The physics tests grow with each fix (#52): Mode (coherent state, thermal state), Qbit (Rabi
    oscillations), Jaynes–Cummings (vacuum Rabi splitting), the random streams.
 

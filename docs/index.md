@@ -144,14 +144,14 @@ The `run()` function template is the primary user-facing entry point. All mode s
 
 #### 3.4.1 User-Facing Capabilities of `run()`
 
-**Run length** — mutually exclusive; in Dt mode `NDt` takes precedence over `T` (in dc mode `NDt` is ignored):
+**Run length** — mutually exclusive; `NDt` takes precedence over `T`, and selects Dt mode:
 
 | Parameter | Effect |
 |---|---|
 | `--T value` | Run until absolute simulation time T |
-| `--NDt N` | Run for exactly N streaming intervals — avoids floating-point accumulation (`0.1×10 ≠ 1.0`), preferred for reproducible runs |
+| `--NDt N` | Run for exactly N streaming intervals — avoids floating-point accumulation (`0.1×10 ≠ 1.0`), preferred for reproducible runs. The intervals count from the start of the trajectory, so a run resubmitted with the same arguments, finished or killed, ends at the same time; to go on, give a larger N |
 
-**Streaming frequency** — mutually exclusive; a nonzero `dc` takes precedence over `Dt`. Since `--dc` defaults to 10, Dt mode (and with it `--NDt`) needs an explicit `--dc 0`:
+**Streaming frequency** — mutually exclusive. The default is dc mode with `--dc 10`. Giving `--Dt` or `--NDt` selects Dt mode (an explicit `--dc 0` is no longer needed, but still works). A nonzero `--dc` given together with `--Dt` or `--NDt` is a contradiction, and stops the run:
 
 | Parameter | Effect |
 |---|---|
@@ -175,7 +175,7 @@ The `run()` function template is the primary user-facing entry point. All mode s
 
 State files are uncompressed binary archives (bzip2 compression was removed in May 2026). Each archive is self-contained with `SerializationMetadata` (typeID, trajectoryID, rank, protocolVersion) — prevents silent corruption from loading a wrong state file. `ARRAY_ONLY` mode allows loading raw array data (e.g. from NumPy) without full trajectory metadata.
 
-**Output control** (`--streamSwitch`, 4-bit field, default `1011`). The value is parsed as a `std::bitset` string, so bit 0 is the **rightmost** character: the default `1011` means intro on, outro on, in-trajectory log off, initial-state serialization on.
+**Output control** (`--streamSwitch`, four digits, default `1011`). The value is parsed as a `std::bitset` string, so bit 0 is the **rightmost** digit. From left to right, as `--help` lists them, the digits are: initial-state serialization, in-trajectory log, outro, intro. The default `1011` means initial-state serialization on, in-trajectory log off, outro on, intro on.
 
 | Bit | Effect |
 |---|---|
@@ -352,6 +352,7 @@ The correct choice is **`pcg64`** (Permuted Congruential Generator), which suppo
 - Samples random threshold `normAt_`; when `normSqr(psi) < normAt_`, a jump occurs
 - Bisects to find the exact jump time via `bisect_` struct (bracketing interval `[t0,t1]` with norms `[n0,n1]`)
 - More accurate — jump time is exact to within `normTol`
+- The norm is counted from 1: the initial state is normalized when the trajectory is constructed, and its norm goes into the intro as `normOfInitialState` (a truncated coherent state shows there how much the cutoff lost). A state without norm is refused
 
 **`Algorithm::stepwise`** (Comp. Phys. Comm. 238:88 2019) — v2's algorithm, **not ported to v3** (decided 2026-12): its code doesn't compile and is to be removed ([#58](https://github.com/WignerQuantumOptics/cppqed/issues/58)). What it did:
 - Evolves by one ODE step and renormalizes. As written it applies the same `ha` as the integrating algorithm, i.e. the non-Hermitian $H_\text{eff}$; which part of $H_\text{eff}$ and of the propagator it has to use is an open question ([#58](https://github.com/WignerQuantumOptics/cppqed/issues/58))
@@ -600,7 +601,7 @@ Broadcaster<2,1> bM{psi.extents};  // mode on axis 1
 
 **The offsets of the slices come from the state at hand.** They depend on its strides. A whole state has the strides that follow from its extents, and for these the offsets are calculated once, when the `Broadcaster` is constructed. But when a composite is nested in another one, its Broadcasters are called with slices of the outer state, which have the strides of that larger array. The lifted descriptors therefore ask a `SliceOffsets` object (`SliceIterator.h`) for the offsets of the view they are called with, and it recalculates them only when the extents or strides differ from those of the previous call. `partialTrace` likewise derives its offsets from the view, for state vectors and for density operators (where a slice is diagonal in the dummy indices, so a step along a dummy axis moves by the strides of its row and its column index).
 
-Status: used by the reference executable; tested in `tests/unit/testSlicing.cc` and `tests/unit/testComposite.cc`, the latter in a system of three subsystems and for a composite nested in another one, for all five lifted descriptors. Known defect: the lambdas capture the leaf descriptors by reference, so these have to outlive what the Broadcaster returns ([#37](https://github.com/WignerQuantumOptics/cppqed/issues/37)).
+Status: used by the reference executable; tested in `tests/unit/testSlicing.cc` and `tests/unit/testComposite.cc`, the latter in a system of three subsystems and for a composite nested in another one, for all five lifted descriptors. A lifted descriptor holds its own copy of the leaf it was made from (an rvalue is moved in; a move-only owner such as `MultiDiagonal` is copied with `copy()`), so it may outlive the leaf and the Broadcaster: a composite can be returned from the function that builds it.
 
 ### 6.4 JaynesCummings.h — Cavity-Atom Interaction
 
@@ -769,7 +770,6 @@ int main(int argc, const char* argv[])
 The complete list is the [issue tracker](https://github.com/WignerQuantumOptics/cppqed/issues), where every bug carries a severity label. The ones that change results or runs today:
 
 - **`Master.h` does not compile** — it uses the API removed in 2024 ([#26](https://github.com/WignerQuantumOptics/cppqed/issues/26)); see §4.4.2.
-- **Run control**: the default `--dc 10` overrides `--Dt` and `--NDt` ([#45](https://github.com/WignerQuantumOptics/cppqed/issues/45)).
 - **`AutostopHandlerGeneric`** in `Trajectory.h`: uses `std::ranges::fill`, arithmetic, and `abs()` directly on `TDP` — assumes `TDP` is a homogeneous numeric range like `std::valarray<dcomp>`. Broken when `TDP` is a Hana tuple of labelled `slv_ns::_` values (the current representation). This is a half-finished update: the TDP type was upgraded from `std::valarray` to a labelled Hana tuple, but `AutostopHandlerGeneric` was not updated to match. Workaround: pass `observerNoOp` explicitly to `run()`. Fix: either make `AutostopHandlerGeneric` work with Hana tuples via `hana::for_each`, or flatten TDP to `std::valarray<double>` before passing to it.
 - **`quantumtrajectory::run` default observer**: the default argument `AH&& observer = trajectory::observerNoOp` is dead code — C++ template deduction does not consider default arguments, so `AH` cannot be deduced and the caller must always pass the observer explicitly. The default should be removed to avoid confusion.
 
@@ -810,8 +810,8 @@ A clean, comprehensive test suite is a prerequisite for both confident developme
 
 - **cppqed-multidiagonal** has its own Catch2 v3 suite: the arrays, the complex helpers, and the operator algebra against dense matrices. Its CI runs it in Debug and Release on GCC and Clang, with sanitizers and with a downstream consumer project.
 - **C++QED** (`tests/`, run by `ctest` and by CI):
-  - `tests/unit/` (target `cppqedTests`, Catch2 v3): the Mode, Qbit and Spin operators against dense matrices; the non-Hermitian Hamiltonians of Mode and Qbit against their jump operators, and thermal equilibrium of both along a trajectory; the `Broadcaster` in a system of three subsystems and nested in another one; the tolerances of the ODE engine; the slice order, and slicing, broadcasting and `partialTrace` of views with an offset of their own; the framework headers compiled into two translation units, which catches non-inline definitions.
-  - `tests/regression/`: `jc_qjmc` against a stored reference trajectory; its continuation from the state file (a killed job resubmitted, and the cases in which a run must refuse to continue); and that an unknown option stops the run.
+  - `tests/unit/` (target `cppqedTests`, Catch2 v3): the Mode, Qbit and Spin operators against dense matrices; the non-Hermitian Hamiltonians of Mode and Qbit against their jump operators, thermal equilibrium of both along a trajectory, and the normalization of the initial state; the `Broadcaster` in a system of three subsystems and nested in another one, and that what it returns owns its leaf; the tolerances of the ODE engine; the slice order, and slicing, broadcasting and `partialTrace` of views with an offset of their own; the framework headers compiled into two translation units, which catches non-inline definitions.
+  - `tests/regression/`: `jc_qjmc` against a stored reference trajectory; its continuation from the state file (a killed job resubmitted, and the cases in which a run must refuse to continue); that an unknown option stops the run; and which streaming mode `--dc`, `--Dt` and `--NDt` select.
 
 Still missing is most of the physics layer (§7.6.4). The rest of this section is the plan, with v2's suite as the model.
 

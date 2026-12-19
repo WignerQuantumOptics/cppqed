@@ -139,7 +139,8 @@ cmake --build build --target <executable>
   `lazy_density_operator`, so the same functional works for a pure state, a mixed state,
   and an ensemble average.
 - **Composition.**
-  - `Broadcaster<RANK, ra...>` lifts rank-|ra| descriptors to RANK.
+  - `Broadcaster<RANK, ra...>` lifts rank-|ra| descriptors to RANK. What it returns owns a copy of the leaf
+    (moved in if an rvalue; `copy()` for a move-only owner), never a reference to it (#37).
   - Hamiltonians and ExpectationValues are recursive Hana sequences, so nesting
     composites works to any depth.
   - The offsets of the slices depend on the strides of the state. A Broadcaster nested in another one
@@ -164,6 +165,11 @@ cmake --build build --target <executable>
 - **run() is the production interface.**
   - Options: `--T`/`--NDt`, `--Dt`/`--dc`, `--o`, `--sdf`, `--initialFileName`,
     `--streamSwitch`, `--precision`.
+  - The default is dc mode (`--dc 10`). `--Dt` or `--NDt` on the command line selects Dt mode; with a
+    nonzero `--dc` as well, the run stops (#45, `trajectory::Pars::streamingSteps`). In NDt mode the
+    intervals count from the start of the trajectory, so resubmitting the same command is idempotent (#47).
+  - `--streamSwitch` is a bitset string: bit 0 (intro) is the rightmost digit, and the help text lists the
+    digits from left to right (#46).
   - Runs continue automatically from `<o>.state`, and every output file documents itself.
   - Keep state files binary-exact; continuation requires full precision.
   - A run continues when its output exists. It then needs a complete state record, and the output is cut
@@ -252,9 +258,11 @@ Later or under discussion, so **don't start these unasked**:
   - `testSlicing.cc`: slice order, and slicing, broadcasting and `partialTrace` of a view
     with an offset of its own
   - `testDissipation.cc`: the non-Hermitian Hamiltonians of Mode and Qbit against their jumps and rates
-    (#32), and thermal equilibrium of both along a trajectory run in memory
+    (#32), thermal equilibrium of both along a trajectory run in memory, and the normalization of the
+    initial state (#38)
   - `testComposite.cc`: every descriptor a Broadcaster lifts, in a system of three subsystems (#35) and
-    for a composite nested in another one (#36), against the leaf applied to slices built by hand
+    for a composite nested in another one (#36), against the leaf applied to slices built by hand; and
+    that what is lifted owns its leaf (#37)
   - `testODE.cc`: the relative and the absolute tolerance of the ODE engine, each acting as its own (#31)
   - `testHeaders.cc`, compiled twice as two translation units, so a non-inline
     definition in a framework header fails the link (#51). Keep framework headers
@@ -264,7 +272,8 @@ Later or under discussion, so **don't start these unasked**:
   commit message. `continuation.py` emulates a killed job by cutting the files of a finished run, and
   checks that the resubmitted run gives the data lines of an uninterrupted one, and that a run without a
   usable state refuses to continue (#43, #48). `unknownOptions.py` checks that a misspelt option or a stray
-  argument stops the run (#44).
+  argument stops the run (#44), and `runControl.py` which streaming mode the options select (#45) and the
+  digits of `--streamSwitch` (#46).
 - Findings ledger: new findings get a GitHub issue; cite `#N` in the test name and the
   commit message. `[!mayfail]` marks a test that documents an open issue, and goes when
   the fix lands.
