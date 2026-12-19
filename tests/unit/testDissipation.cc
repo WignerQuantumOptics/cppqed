@@ -1,6 +1,6 @@
 // Copyright András Vukics 2026. Distributed under the Boost Software License, Version 1.0. (See accompanying file LICENSE.txt)
 // The non-Hermitian Hamiltonians of Mode and Qbit against their jump operators (#32, #33, #40),
-// and thermal equilibrium along a quantum-jump trajectory.
+// thermal equilibrium along a quantum-jump trajectory, and the normalization of its initial state (#38).
 #include "Mode.h"
 #include "Qbit.h"
 #include "QuantumJumpMonteCarlo.h"
@@ -11,6 +11,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <cmath>
+#include <sstream>
 
 using namespace cppqedutils; using namespace quantumdata; using namespace quantumdynamics; using namespace quantumtrajectory;
 using Catch::Matchers::WithinAbs;
@@ -105,6 +106,45 @@ TEST_CASE("Qbit: the anti-Hermitian part of H is γ₋|1⟩⟨1| + γ₊|0⟩⟨
     CHECK_THAT(normSqrDerivative(ha,level(0,2)), WithinAbs(-2*gamma_p,tol)); // the lower state decays by gain alone
     CHECK_THAT(normSqrDerivative(ha,level(1,2)), WithinAbs(-2*gamma_m,tol));
   }
+}
+
+
+TEST_CASE("QJMC: the initial state is normalized, and its norm recorded — #38", "[qjmc]")
+{
+  const auto [cutoff,ha,li,ev,descr]=mode::make(6,0.,0.,0.,1.,0.,json::object{});
+  auto op=optionParser();
+  Pars p{op};
+
+  // 3|1⟩: one photon, not nine
+  StateVector<1> psi{mode::fock(1,cutoff)};
+  for (dcomp& v : psi.dataStorage()) v*=3.;
+
+  auto traj{qjmc::make<qjmc::Algorithm::integrating,ODE_EngineBoost>(ha,li,ev,json::object{},std::move(psi),p)};
+
+  CHECK_THAT(normSqr(traj.psi), WithinAbs(1.,tol));
+  CHECK_THAT(hana::at_c<0>(temporalDataPoint(traj)).value, WithinAbs(1.,tol));
+  CHECK_THAT(logIntro(traj).at("Quantum-Jump Monte Carlo").as_object().at("normOfInitialState").as_double(), WithinAbs(3.,tol));
+
+  // an initial condition read as an array on its own is normalized as well
+  std::ostringstream oss(std::ios_base::binary);
+  {
+    StateVector<1> fromFile{mode::fock(2,cutoff)};
+    for (dcomp& v : fromFile.dataStorage()) v*=.5;
+    oarchive oar(oss);
+    oar & trajectory::SerializationMetadata{"CArray",trajectory::SerializationMetadata::ARRAY_ONLY,1} & fromFile;
+  }
+  std::istringstream iss(oss.str(),std::ios_base::binary);
+  iarchive iar(iss);
+  trajectory::ReadState<decltype(traj)>::_(traj,iar);
+
+  CHECK_THAT(normSqr(traj.psi), WithinAbs(1.,tol));
+  CHECK_THAT(hana::at_c<0>(temporalDataPoint(traj)).value, WithinAbs(2.,tol));
+
+  // a state without norm is refused
+  const auto fromZero = [&] {
+    return qjmc::make<qjmc::Algorithm::integrating,ODE_EngineBoost>(ha,li,ev,json::object{},StateVector<1>{{cutoff},multiarray::zeroInit<dcomp>},p);
+  };
+  CHECK_THROWS_AS(fromZero(), std::runtime_error);
 }
 
 

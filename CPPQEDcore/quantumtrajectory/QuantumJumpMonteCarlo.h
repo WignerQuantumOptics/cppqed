@@ -5,6 +5,8 @@
 
 #include "StochasticTrajectory.h"
 
+#include <cmath>
+
 
 namespace quantumtrajectory {
 
@@ -97,6 +99,13 @@ struct QuantumJumpMonteCarloBase
     intro_{{"Quantum-Jump Monte Carlo",{{"odeEngine",logIntro(this->oe)},{"randomEngine",logIntro(this->re)}}},{"system",descr}}
     {
       if (!size(li)) throw std::runtime_error("No Lindblad in QuantumJumpMonteCarlo");
+      // The algorithms count the norm from 1, so the initial state is normalized here, and its norm recorded in the intro (#38).
+      // A state read from a state file afterwards replaces this one together with its norm, which decays between jumps.
+      const double normOfInitialState=norm(this->psi);
+      if (!(normOfInitialState>0) || !std::isfinite(normOfInitialState))
+        throw std::runtime_error("QuantumJumpMonteCarlo: the norm of the initial state is "+std::to_string(normOfInitialState));
+      for (dcomp& v : this->psi.dataStorage()) v/=normOfInitialState;
+      intro_["Quantum-Jump Monte Carlo"].as_object()["normOfInitialState"]=normOfInitialState;
       intro_.emplace("dimensions",json::value_from(getDimensions(this->psi)));
     }
 
@@ -121,7 +130,8 @@ struct QuantumJumpMonteCarloBase
 
   friend LogTree logOutro(const QuantumJumpMonteCarloBase& q) {return {{"QJMC",q.log_},{"ODE_Engine",logOutro(q.oe)}};}
 
-  friend iarchive& readFromArrayOnlyArchive(QuantumJumpMonteCarloBase& q, iarchive& iar) {return iar & q.psi;} // MultiArray can be (de)serialized
+  /// An array on its own is an initial condition, hence normalized as in the constructor (#38)
+  friend iarchive& readFromArrayOnlyArchive(QuantumJumpMonteCarloBase& q, iarchive& iar) {iar & q.psi; renorm(q.psi); return iar;} // MultiArray can be (de)serialized
 
   /** 
    * structure of QuantumJumpMonteCarlo archives:
