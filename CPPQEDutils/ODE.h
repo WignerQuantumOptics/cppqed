@@ -8,7 +8,10 @@
 #include <boost/numeric/odeint.hpp>
 
 #include <bitset>
+#include <cmath>
 #include <optional>
+#include <ranges>
+#include <stdexcept>
 
 
 namespace cppqedutils {
@@ -113,6 +116,25 @@ struct SerializeControlledErrorStepper
 };
 
 
+/// A controlled stepper that doesn’t keep the derivative from the end of a step for the beginning of the next one
+/**
+ * “First same as last” steppers do. Between two steps the trajectories change the state behind the stepper’s back
+ * (a quantum jump, renormalization, the return from the interaction picture), which would leave that derivative stale,
+ * so such steppers are refused at compile time (#49).
+ */
+template <typename CES>
+concept non_fsal_stepper = !std::same_as<typename CES::stepper_category,boost::numeric::odeint::explicit_controlled_stepper_fsal_tag>;
+
+
+/// Whether every element of a state is finite: their sum is, unless one of them is NaN or infinite
+bool isFinite(const std::ranges::range auto& state)
+{
+  double sum=0;
+  for (const auto& v : state) sum+=std::real(v)+std::imag(v);
+  return std::isfinite(sum);
+}
+
+
 /// \note These cannot be unsigned because after serialization, they will not be parsed as such, so the as_uint64 will throw
 inline LogTree defaultLogger()
 {
@@ -120,7 +142,7 @@ inline LogTree defaultLogger()
 }
 
 
-template <typename CES //< here we cannot use the above concept, since at this point we don’t know the time, state, and system types – this comes only in the step function
+template <non_fsal_stepper CES //< here we cannot use the controlled_stepper concept, since at this point we don’t know the time, state, and system types – this comes only in the step function
          >
 struct Base
 {
@@ -163,7 +185,9 @@ struct Base
     const Time timeBefore=time;
     Time nextDtTry=( fabs(deltaT)<fabs(b.dtTry/nextDtTryCorrectionFactor) ? b.dtTry : 0. );
 
-    if ( ( deltaT<0 && b.dtTry>0 ) || ( deltaT>0 && b.dtTry<0 ) ) b.dtTry=-b.dtDid; // Stepping backward
+    // Stepping in the other direction: try the size of the last step. Before any step is done there is none,
+    // and a trial step of zero would never advance, so the trial step itself is turned around (#49)
+    if ( ( deltaT<0 && b.dtTry>0 ) || ( deltaT>0 && b.dtTry<0 ) ) b.dtTry = b.dtDid!=0 ? -b.dtDid : -b.dtTry;
 
     if (fabs(b.dtTry)>fabs(deltaT)) b.dtTry=deltaT;
 
@@ -176,6 +200,11 @@ struct Base
             return sys(y,dydt,t);
           },time,states...)!=bno::success;
           ++nFailedSteps) ;
+
+    // The error control accepts a step whose error estimate is NaN, since no comparison with NaN holds:
+    // without this check the run would go on, streaming NaNs to its end (#49)
+    if ( !( isFinite(states) && ... ) )
+      throw std::runtime_error("ODE engine: the state is not finite (NaN or infinity) after the step from time "+std::to_string(timeBefore));
 
     b.dtDid=time-timeBefore;
     if (nextDtTry) b.dtTry=nextDtTry;

@@ -1,11 +1,13 @@
 // Copyright András Vukics 2026. Distributed under the Boost Software License, Version 1.0. (See accompanying file LICENSE.txt)
 // The tolerances of the ODE engine: epsRel is the relative and epsAbs the absolute one (#31).
+// Its edge cases: a first step backward, a state that is not finite, and steppers that are refused (#49).
 #include "ODE.h"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <cmath>
 #include <complex>
+#include <limits>
 #include <vector>
 
 using namespace cppqedutils;
@@ -14,11 +16,15 @@ namespace {
 
 using State=std::vector<std::complex<double>>;
 
+/// A state of one element. Not inlined: where the size is known at compile time, GCC 13 warns about the copies
+/// that Boost.Odeint makes of such a vector (-Warray-bounds, a false positive)
+[[gnu::noinline]] State state(double y0) {return State(1,y0);}
+
 /// Integrates dy/dt = −y from y(0) = y0 up to t = 5, and returns the relative error of y(5) with the number of steps
 auto decay(double y0, double epsRel, double epsAbs)
 {
   ODE_EngineBoost<State> oe{0.1,epsRel,epsAbs};
-  State y{y0};
+  State y{state(y0)};
   double t=0;
   while (t<5.) step(oe,5.-t,[] (const State& y, State& dydt, double) {dydt[0]=-y[0];},t,y);
   return std::pair{std::abs(y[0]/(y0*std::exp(-5.))-1.),logOutro(oe)["nSteps"].as_int64()};
@@ -45,4 +51,47 @@ TEST_CASE("ODE engine: each tolerance acts as its own — #31", "[ode]")
   CHECK(decay(1.,1e-6,0.).second==decay(small,1e-6,0.).second);
   // … while under the absolute tolerance alone, a small solution is followed loosely
   CHECK(decay(small,0.,1e-9).second<decay(1.,0.,1e-9).second);
+}
+
+
+TEST_CASE("ODE engine: the first step may go backward — #49", "[ode]")
+{
+  // the trial step used to be set to minus the size of the last step, which is zero before any step: the time never moved
+  ODE_EngineBoost<State> oe{0.1,1e-9,1e-12};
+  State y{state(1.)};
+  double t=0;
+  size_t nSteps=0;
+  for (; t>-1. && nSteps<1000; ++nSteps) step(oe,-1.-t,[] (const State& y, State& dydt, double) {dydt[0]=-y[0];},t,y);
+
+  CHECK(t==-1.);
+  CHECK(std::abs(y[0]-std::exp(1.))<1e-7);
+
+  // and it turns around again
+  for (nSteps=0; t<0. && nSteps<1000; ++nSteps) step(oe,-t,[] (const State& y, State& dydt, double) {dydt[0]=-y[0];},t,y);
+  CHECK(t==0.);
+  CHECK(std::abs(y[0]-1.)<1e-7);
+}
+
+
+TEST_CASE("ODE engine: a state that is not finite stops the integration — #49", "[ode]")
+{
+  // the error control accepts a step with NaN in it, since no comparison with NaN holds
+  ODE_EngineBoost<State> oe{0.1,1e-6,1e-12};
+  State y{1.,2.};
+  double t=0;
+  CHECK_THROWS_AS(step(oe,1.,[] (const State&, State& dydt, double) {dydt[0]=0.; dydt[1]=std::numeric_limits<double>::quiet_NaN();},t,y), std::runtime_error);
+
+  CHECK(ode::isFinite(State{1.,{2.,-3.}}));
+  CHECK(!ode::isFinite(State{1.,{2.,std::numeric_limits<double>::infinity()}}));
+  CHECK(!ode::isFinite(State{{std::numeric_limits<double>::quiet_NaN(),0.},1.}));
+}
+
+
+// Steppers that keep the last derivative of a step for the next one (“first same as last”) are refused at compile time (#49)
+namespace {
+namespace bno=boost::numeric::odeint;
+template <typename ErrorStepper> concept engine_exists = requires { typename ode::Base<bno::controlled_runge_kutta<ErrorStepper>>; };
+static_assert(engine_exists<bno::runge_kutta_cash_karp54<State>>);
+static_assert(engine_exists<bno::runge_kutta_fehlberg78<State>>);
+static_assert(!engine_exists<bno::runge_kutta_dopri5<State>>);
 }
