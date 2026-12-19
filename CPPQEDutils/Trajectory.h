@@ -7,6 +7,7 @@
 #include "TemporalDataPoint.h"
 #include "Version.h"
 
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -77,7 +78,9 @@ enum struct RunLengthType {T_MODE=0, NDT_MODE=1};
 LogTree advanceTo(uniform_step auto& traj, double t) { return advance(traj,t-getTime(traj)); }
 
 
-using StreamSwitch = std::bitset<4>; // stream intro,  stream outro, stream log underway, serialize 1st state
+/// Bit 0: stream the intro, 1: stream the outro, 2: stream the log underway, 3: serialize the first state
+/** As a string of four digits, as `--streamSwitch` takes it, bit 0 is the rightmost one (#46). */
+using StreamSwitch = std::bitset<4>;
 
 
 /// Parameters of run() control
@@ -114,14 +117,35 @@ struct Pars : BASE
      _("o","Output file name for Trajectory, when empty, cout","",ofn),
      _("initialFileName","Trajectory initial file name","",initialFileName),
      _("precision","General precision of output",6,precision),
-     _("streamSwitch","stream intro,  stream outro, stream log underway, serialize 1st state",StreamSwitch("1011"),streamSwitch),
+     _("streamSwitch","four digits, from left to right: serialize 1st state, stream log underway, stream outro, stream intro",StreamSwitch("1011"),streamSwitch),
      _("sdf","State output frequency",0,sdf),
      _("autoStopEpsilonRel","Relative precision for autostopping",ode::epsRelDefault,autoStopEpsilonRel),
      _("autoStopEpsilonAbs","Absolute precision for autostopping",ode::epsAbsDefault,autoStopEpsilonAbs),
      _("autoStopRepetition","Number of streamed lines repeated within relative precision before autostopping",0,autoStopRepetition)
     );
 
+    dcOption_=op.get_option<popl::Value<unsigned>>("dc");
+    DtOption_=op.get_option<popl::Value<double>>("Dt");
+    NDtOption_=op.get_option<popl::Value<size_t>>("NDt");
   }
+
+  /// The number of ODE steps between two streamings: nonzero means dc mode, zero Dt mode (#45)
+  /**
+   * `--dc` has a nonzero default, so on its own it would override `--Dt` and `--NDt`, as it did. An interval given on
+   * the command line therefore selects Dt mode. Given together with a nonzero `--dc`, it is a contradiction, and the
+   * run stops. Where the parameters are set in the code, without a command line, the value of `dc` decides.
+   */
+  unsigned streamingSteps() const
+  {
+    const auto given = [] (const auto& option) {return option && option->is_set();};
+    const bool intervalGiven = given(DtOption_) || given(NDtOption_);
+    if (intervalGiven && given(dcOption_) && dc)
+      throw std::invalid_argument("--dc (streaming after a number of steps) is given together with --Dt or --NDt (streaming at intervals of time): choose one");
+    return intervalGiven ? 0 : dc;
+  }
+
+private:
+  std::shared_ptr<const popl::Option> dcOption_, DtOption_, NDtOption_; // to tell what the command line gave from what has its default
 
 };
 
@@ -342,17 +366,24 @@ void writeViaSStream(Trajectory& traj, // cannot be const, because traj.stateIO 
 }
 
 
+/// What alignTrajectoryFileWithState() found in the output of an earlier run
+struct TrajectoryFileAlignment
+{
+  std::string firstTime; ///< the time in the first data line, where the trajectory started
+  std::optional<std::string> reached; ///< the time in the last data line, if lines were cut off
+};
+
+
 /// Makes the trajectory output of an earlier run end where the state restored from its state file stands (#43)
 /**
  * The output is flushed line by line, the state only when it is saved, so the output of a killed job is usually ahead
  * of the last saved state. The data line that belongs to the restored state is found by its first two columns, `time`
  * and `dtDid` as streamed with `precision`. Whatever follows that line is cut off: the continued run computes it again.
  *
- * \return the time in the last data line, as it stands in the file, if lines were cut off
  * \throw std::runtime_error if no data line belongs to the state, or more than one does:
  * continuing would then repeat or skip a part of the trajectory
  */
-std::optional<std::string> alignTrajectoryFileWithState(const std::string& trajectoryFileName, double time, double dtDid, int precision);
+TrajectoryFileAlignment alignTrajectoryFileWithState(const std::string& trajectoryFileName, double time, double dtDid, int precision);
 
 
 // template <typename T, typename TRAJ>
@@ -424,6 +455,10 @@ run(TRAJ&& traj, ///< the trajectory to run
 
   optional<string> outputReached; // set if the output of the earlier run was ahead of its last saved state
 
+  // The time at which the trajectory started, also when this run continues an earlier one: in NDt mode, the length of
+  // the run counts from here, so that a run resubmitted with the same arguments ends at the same time (#47)
+  double timeOfStart=getTime(traj);
+
   // A run continues an earlier one if its trajectory file exists and is not empty. It then needs the state the earlier
   // run saved, and the output has to end where that state stands: otherwise the run would silently start again from
   // the initial condition, or repeat a part of the trajectory (#43).
@@ -440,17 +475,23 @@ run(TRAJ&& traj, ///< the trajectory to run
           if (!content.records) throw runtime_error("Cannot continue "+trajectoryFileName+": it holds output, but "+stateFileName
             +" holds no complete state to continue from (a run with --sdf 0 saves its state only at its end, so it leaves none when it is killed)."
             +" Remove "+trajectoryFileName+" to start again from the initial condition.");
-          outputReached=alignTrajectoryFileWithState(trajectoryFileName,getTime(traj),getDtDid(traj),precision);
+          const auto alignment{alignTrajectoryFileWithState(trajectoryFileName,getTime(traj),getDtDid(traj),precision)};
+          outputReached=alignment.reached; timeOfStart=stod(alignment.firstTime);
           if (content.end<content.size) filesystem::resize_file(stateFileName,content.end); // a record cut short: new ones must not follow it
           return true;
         }
       }
-      if (initialFileName!="" && !readStateFile(traj,initialFileName).records)
-        throw runtime_error("No complete state in the initial file "+initialFileName);
+      if (initialFileName!="") {
+        if (!readStateFile(traj,initialFileName).records) throw runtime_error("No complete state in the initial file "+initialFileName);
+        timeOfStart=getTime(traj);
+      }
       return false;
     }();
 
-  const double timeToReach = (RLT==RunLengthType::T_MODE ? length : getTime(traj)+length*streamFreq);
+  // NDt mode: of the `length` intervals of the whole trajectory, those that an earlier run hasn’t done yet (#47)
+  const long intervalsLeft = RLT==RunLengthType::T_MODE ? 0 : std::max(0l, long(length)-lround((getTime(traj)-timeOfStart)/streamFreq));
+
+  const double timeToReach = (RLT==RunLengthType::T_MODE ? length : getTime(traj)+intervalsLeft*streamFreq);
   
   if (timeToReach && timeToReach<=getTime(traj)) return res;
 
@@ -505,7 +546,7 @@ run(TRAJ&& traj, ///< the trajectory to run
 
   try {
 
-    for (long count=0, stateCount=0; (RLT==RunLengthType::T_MODE ? getTime(traj)<length : count<=length); ++count) {
+    for (long count=0, stateCount=0; (RLT==RunLengthType::T_MODE ? getTime(traj)<length : count<=intervalsLeft); ++count) {
 
       if (count) {
         // advance trajectory
@@ -584,10 +625,11 @@ run(TRAJ&& traj, ///< the trajectory to run
  *     examples/HarmonicOscillatorComplex --dc 0 --Dt 0.1 --NDt 10
  *
  *
- * - Runs run(Adaptive&, double, int, unsigned, const std::string&, const std::string&, int, bool, bool) if `p.dc` is nonzero (dc-mode)
- * - delegates to run(Trajectory&, const ParsRun& p) otherwise (deltaT-mode)
- * 
- * \note This means that ParsRun::NDt takes precedence over ParsRun::T and ParsRun::dc takes precedence over ParsRun::Dt
+ * - Runs in dc mode if trajectory::Pars::streamingSteps is nonzero: by default, and when `--dc` alone is given
+ * - in deltaT mode otherwise: when `--Dt` or `--NDt` is given, or `--dc 0`
+ *
+ * \note ParsRun::NDt takes precedence over ParsRun::T. In NDt mode the intervals count from the start of the trajectory,
+ * so a run resubmitted with the same arguments ends at the same time (#47)
  * 
  */
 template<typename AH, trajectory::uniform_step TRAJ, typename PB> requires trajectory::observer<AH,TRAJ>
@@ -595,8 +637,8 @@ auto run(TRAJ&& traj, const trajectory::Pars<PB>& p, AH&& ah, bool doStreaming=t
 {
   using namespace trajectory;
   if constexpr (adaptive<TRAJ>) {
-    if (p.dc) return trajectory::run<RunLengthType::T_MODE,StreamFreqType::DC_MODE>(
-      traj,p.T,p.dc,p.sdf,p.ofn,p.initialFileName,p.precision,p.streamSwitch,doStreaming,returnStreamedArray,ah);
+    if (const unsigned dc=p.streamingSteps()) return trajectory::run<RunLengthType::T_MODE,StreamFreqType::DC_MODE>(
+      traj,p.T,dc,p.sdf,p.ofn,p.initialFileName,p.precision,p.streamSwitch,doStreaming,returnStreamedArray,ah);
     else if (!p.Dt) throw std::runtime_error("Nonzero dc or Dt required in trajectory::run");
   }
   if (!p.Dt) throw std::runtime_error("Nonzero Dt required in trajectory::run");

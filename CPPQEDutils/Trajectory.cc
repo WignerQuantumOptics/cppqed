@@ -28,7 +28,7 @@ shared_ptr<ostream> cppqedutils::trajectory::openStateFileWriting(const string &
 }
 
 
-optional<string> cppqedutils::trajectory::alignTrajectoryFileWithState(const string& trajectoryFileName, double time, double dtDid, int precision)
+cppqedutils::trajectory::TrajectoryFileAlignment cppqedutils::trajectory::alignTrajectoryFileWithState(const string& trajectoryFileName, double time, double dtDid, int precision)
 {
   // a data line starts as run() streams it: time, a space, dtDid, a tab
   const string lineStart = [&] { ostringstream oss; oss<<setprecision(precision)<<time<<" "<<dtDid<<"\t"; return oss.str(); }();
@@ -38,7 +38,7 @@ optional<string> cppqedutils::trajectory::alignTrajectoryFileWithState(const str
             cut=0, // the end of the data line that belongs to the state
             lastComplete=0; // the end of the last line that ends in a newline
   bool dataAfterCut=false;
-  string lastTime;
+  string firstTime, lastTime;
 
   {
     ifstream file{trajectoryFileName, ios_base::binary};
@@ -50,6 +50,7 @@ optional<string> cppqedutils::trajectory::alignTrajectoryFileWithState(const str
       if (complete && line.starts_with(lineStart)) {++matches; cut=pos; dataAfterCut=false;}
       else dataAfterCut=true;
       lastTime=line.substr(0,line.find_first_of(" \t"));
+      if (firstTime.empty()) firstTime=lastTime;
     }
   }
 
@@ -63,9 +64,9 @@ optional<string> cppqedutils::trajectory::alignTrajectoryFileWithState(const str
   if (matches>1) throw runtime_error(intro+", and "+to_string(matches)+" data lines of the output are at that time and timestep,"
     +" so it cannot be told where the output should go on. A higher --precision keeps the lines apart."+outro);
 
-  if (dataAfterCut) {filesystem::resize_file(trajectoryFileName,cut); return lastTime;}
+  if (dataAfterCut) {filesystem::resize_file(trajectoryFileName,cut); return {firstTime,lastTime};}
 
   if (lastComplete<pos) filesystem::resize_file(trajectoryFileName,lastComplete); // a comment cut short: new lines must not be glued to it
 
-  return nullopt;
+  return {firstTime,nullopt};
 }

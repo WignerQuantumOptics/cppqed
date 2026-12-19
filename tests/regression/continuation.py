@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Copyright András Vukics 2026. Distributed under the Boost Software License, Version 1.0. (See accompanying file LICENSE.txt)
-"""Continuation of a run from its state file (#43, #48).
+"""Continuation of a run from its state file (#43, #47, #48).
 
 usage: continuation.py EXECUTABLE
 
@@ -12,6 +12,8 @@ A run continues an earlier one when its trajectory file exists. The scenarios:
                  of starting again from t = 0 and appending.
 - foreign_state: a state that doesn't belong to the output: the same.
 - stale_state:   a new run must not keep the state records an earlier run left under the same name.
+- ndt:           in NDt mode the intervals count from the start of the trajectory: a run resubmitted with the same
+                 arguments, finished or killed, ends at the same time.
 
 A kill is emulated by cutting the files of a finished run, so the test is deterministic.
 """
@@ -131,10 +133,33 @@ def stale_state(executable):
     check(len(records('c.state')) == 2, f"{len(records('c.state'))} states after the continuation, 2 expected")
 
 
+def ndt(executable):
+    args = ['--NDt', '8', '--sdf', '2']
+    check(run(executable, 'ref', 0, *args, Dt=0.25).returncode == 0, 'the uninterrupted run failed')
+    reference = data_lines('ref')
+    check(times('ref') == [0.25 * k for k in range(9)] and len(records('ref.state')) == 5, 'unexpected reference: 8 intervals and 5 states expected')
+
+    # resubmitted when finished: nothing is left to do
+    before = read('ref')
+    check(run(executable, 'ref', 0, *args, Dt=0.25).returncode == 0, 'the finished run, resubmitted, failed')
+    check(read('ref') == before, 'the finished run went on when resubmitted with the same arguments')
+
+    # killed while writing the line of t = 1.5, with its last complete state at t = 1 (the third one)
+    shutil.copy('ref', 'k')
+    shutil.copy('ref.state', 'k.state')
+    recs = records('k.state')
+    write('k.state', read('k.state')[:(recs[3][0] + recs[3][1]) // 2])
+    output = read('k')
+    write('k', output[:output.index(b'\n1.5 ') + 10])
+    result = run(executable, 'k', 0, *args, Dt=0.25)
+    check(result.returncode == 0, f'the resubmitted run failed:\n{result.stderr}')
+    check(data_lines('k') == reference, f"the resubmitted run ends at {times('k')[-1]} with {len(data_lines('k'))} lines; the uninterrupted one at 2 with 9")
+
+
 def main():
     executable = os.path.abspath(sys.argv[1])
     failed = 0
-    for scenario in (killed, no_state, foreign_state, stale_state):
+    for scenario in (killed, no_state, foreign_state, stale_state, ndt):
         with tempfile.TemporaryDirectory() as directory:
             os.chdir(directory)
             try:

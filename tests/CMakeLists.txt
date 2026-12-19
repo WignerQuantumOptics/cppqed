@@ -40,6 +40,9 @@ if(Python3_Interpreter_FOUND)
   # An unknown option or a stray argument stops the run (#44)
   add_test(NAME jc_qjmc_unknown_options
            COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/regression/unknownOptions.py $<TARGET_FILE:jc_qjmc>)
+  # The streaming mode that --dc, --Dt and --NDt select (#45), and the digits of --streamSwitch (#46)
+  add_test(NAME jc_qjmc_run_control
+           COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/regression/runControl.py $<TARGET_FILE:jc_qjmc>)
 else()
   message(WARNING "Python 3 not found: regression tests disabled")
 endif()
