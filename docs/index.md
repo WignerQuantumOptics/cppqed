@@ -154,9 +154,9 @@ The `run()` function template is the primary user-facing entry point. All mode s
 | Parameter | Effect |
 |---|---|
 | `--T value` | Run until absolute simulation time T |
-| `--NDt N` | Run for exactly N streaming intervals — avoids floating-point accumulation (`0.1×10 ≠ 1.0`), preferred for reproducible runs. The intervals count from the start of the trajectory, so a run resubmitted with the same arguments, finished or killed, ends at the same time; to go on, give a larger N |
+| `--NDt N` | Run for exactly N streaming intervals. The intervals count from the start of the trajectory, so a run resubmitted with the same arguments, finished or killed, ends at the same time; to go on, give a larger N |
 
-**Streaming frequency** — mutually exclusive. The default is dc mode with `--dc 10`. Giving `--Dt` or `--NDt` selects Dt mode (an explicit `--dc 0` is no longer needed, but still works). A nonzero `--dc` given together with `--Dt` or `--NDt` is a contradiction, and stops the run:
+**Streaming frequency** — mutually exclusive. In Dt mode the trajectory is streamed at the multiples of Dt, each calculated as k·Dt and not by adding Dt up, so that rounding errors don't collect (`0.1` added up ten times falls short of `1.0`). A run ends at `T`, or at the multiple of Dt that `T` is within rounding of; a run stopped at such a time and continued gives, bit for bit, the data lines and the final log of a run that was never stopped. The default is dc mode with `--dc 10`. Giving `--Dt` or `--NDt` selects Dt mode (an explicit `--dc 0` is no longer needed, but still works). A nonzero `--dc` given together with `--Dt` or `--NDt` is a contradiction, and stops the run:
 
 | Parameter | Effect |
 |---|---|
@@ -816,7 +816,7 @@ A clean, comprehensive test suite is a prerequisite for both confident developme
 - **cppqed-multidiagonal** has its own Catch2 v3 suite: the arrays, the complex helpers, and the operator algebra against dense matrices. Its CI runs it in Debug and Release on GCC and Clang, with sanitizers and with a downstream consumer project.
 - **C++QED** (`tests/`, run by `ctest` and by CI):
   - `tests/unit/` (target `cppqedTests`, Catch2 v3): the Mode, Qbit and Spin operators against dense matrices; the non-Hermitian Hamiltonians of Mode and Qbit against their jump operators, thermal equilibrium of both along a trajectory, the normalization of the initial state, and the log of the jumps; the `Broadcaster` in a system of three subsystems and nested in another one, and that what it returns owns its leaf; the tolerances and the edge cases of the ODE engine; that the `Pars` objects cannot be copied; the slice order, and slicing, broadcasting and `partialTrace` of views with an offset of their own; the framework headers compiled into two translation units, which catches non-inline definitions.
-  - `tests/regression/`: `jc_qjmc` against a stored reference trajectory; its continuation from the state file (a killed job resubmitted, and the cases in which a run must refuse to continue); that an unknown option stops the run; and which streaming mode `--dc`, `--Dt` and `--NDt` select.
+  - `tests/regression/`: `jc_qjmc` against a stored reference trajectory; its continuation from the state file (a killed job resubmitted, a run stopped and continued compared bit for bit with one never stopped, and the cases in which a run must refuse to continue); that an unknown option stops the run; and which streaming mode `--dc`, `--Dt` and `--NDt` select.
 
 Still missing is most of the physics layer (§7.6.4). The rest of this section is the plan, with v2's suite as the model.
 

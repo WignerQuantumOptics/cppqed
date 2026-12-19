@@ -126,12 +126,14 @@ closed.
    changed within the old tolerance, and the `jc_qjmc` reference was regenerated.
 3. S3 and S4: ~~#37–#39, #41, #45–#47, #49, #50~~, and #102, found on the way (done 2026-12-19). With #39 the
    qubit's polarization is ⟨σ⟩, the conjugate of what it was, so the `jc_qjmc` reference was regenerated again.
-   Left: bit-exact continuation (#95, #96).
+   Bit-exact continuation followed (#95, #96): a run stopped and continued gives the data lines and the final
+   log of a run never stopped.
 4. The physics tests grow with each fix (#52): Mode (coherent state, thermal state), Qbit (Rabi
-   oscillations), Jaynes–Cummings (vacuum Rabi splitting), the random streams.
+   oscillations), Jaynes–Cummings (vacuum Rabi splitting), the random streams. Of these, the thermal state
+   of Mode and of Qbit is in; the rest is what Phase 1 still owes.
 
-✔ No S1–S3 issue of M1 is open. The physics tests of Mode, Qbit and Jaynes–Cummings pass in CI. A run killed
-and resubmitted gives the same output as an uninterrupted one.
+✔ No S1–S3 issue of M1 is open (holds since 2026-12-19). The physics tests of Mode, Qbit and Jaynes–Cummings
+pass in CI (open, #52). A run killed and resubmitted gives the same output as an uninterrupted one (holds).
 
 ### Phase 2: The master equation (M2)
 

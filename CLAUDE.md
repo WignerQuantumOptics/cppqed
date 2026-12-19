@@ -180,6 +180,10 @@ cmake --build build --target <executable>
   - A run that cannot go on throws. Nothing in `main` catches: the terminate handler in
     `CPPQEDutils/UncaughtException.cc` prints the message alone and exits with code 1 (#102). Don't call
     `abort()` or print-and-continue for such cases, and keep messages self-contained.
+  - Continuation is bit-exact: a run stopped at a multiple of Dt and continued gives the data lines and the
+    final log of a run never stopped (`continuation.py` compares them at 17 digits). Two things carry this.
+    In Dt mode the stream instants are the multiples of Dt, each calculated as `k·Dt` (`gridIndex`): never
+    add Dt up (#96). And JSON text that holds doubles is parsed with `number_precision::precise` (#95).
   - A run continues when its output exists. It then needs a complete state record, and the output is cut
     back to the data line of that state, found by time and dtDid at `--precision` (#43, #48). Without a
     state, or with one that isn't at a line of the output, the run stops with an error. Never let it fall
@@ -223,9 +227,6 @@ Other known problems:
   - `broadcastFor`
   - `Placeholder` slicing beyond RANK==2
   - `InitializeEnsembleFromArrayOnlyArchive`
-- Continuation is not bit-exact yet: the QJMC log goes through JSON text, which Boost.JSON
-  parses imprecisely by default (#95), and in Dt mode the output times accumulate `t += Dt`
-  while the end of a run is clipped to T (#96).
 
 ## Roadmap: migration from v2, not new features
 
@@ -273,6 +274,7 @@ Later or under discussion, so **don't start these unasked**:
   - `testODE.cc`: the relative and the absolute tolerance of the ODE engine, each acting as its own (#31);
     a first step backward, a state that is not finite, and that FSAL steppers are refused (#49)
   - `testPars.cc`: `Pars` structs can't be copied or moved, and parsing writes into them (#50)
+  - `testTrajectory.cc`: a log through an archive and back, bit for bit (#95); the multiples of Dt (#96)
   - `testHeaders.cc`, compiled twice as two translation units, so a non-inline
     definition in a framework header fails the link (#51). Keep framework headers
     ODR-clean: `inline` or templates only.
