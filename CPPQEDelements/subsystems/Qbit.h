@@ -54,9 +54,14 @@ inline Lindblad<1> gain(double gamma_p) {return {"gain", sigmaPlusJump(gamma_p),
 // Lindblad<1> dephasing(double gamma_phi) {return {"dephasing", sigma_zJump(gamma_phi), sigma_zRate(gamma_phi), sigma_zSuperoperator(gamma_phi)};}
 
 
+/// The population of the lower state, and the polarization ⟨σ⟩ = ρ₁₀
+/**
+ * σ = |0⟩⟨1| is the lowering operator, so the polarization is the counterpart of the ⟨a⟩ that Mode streams as
+ * “ladder operator”: in a Jaynes–Cummings system the two have the phases of the same convention (#39).
+ */
 inline constexpr auto expectationValues = [] (lazy_density_operator<1> auto rho)
 {
-  return hana::make_tuple( slv<"population0">(_(rho,0)), slv<"polarization">(_(rho,0,1)) );
+  return hana::make_tuple( slv<"population0">(_(rho,0)), slv<"polarization">(_(rho,1,0)) );
 };
 
 

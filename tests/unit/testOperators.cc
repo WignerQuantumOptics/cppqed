@@ -1,5 +1,6 @@
 // Copyright András Vukics 2026. Distributed under the Boost Software License, Version 1.0. (See accompanying file LICENSE.txt)
 // The subsystem operators ported to signed offsets (#23), against dense matrices built independently.
+// And which expectation value Qbit and Mode stream as their complex one (#39).
 #include "Mode.h"
 #include "Qbit.h"
 #include "Spin.h"
@@ -104,4 +105,33 @@ TEST_CASE("Spin: Holstein–Primakoff onto the mode, S_z = n − s and S⁻ = �
     CHECK(approxEqual(densify(spin::sminus(twoS)), (root*a).eval()));
     CHECK(approxEqual(densify(spin::splus(twoS)), (a.adjoint()*root).eval()));
   }
+}
+
+
+TEST_CASE("Qbit and Mode stream the expectation value of their lowering operator, ⟨σ⟩ and ⟨a⟩ — #39", "[qbit][mode]")
+{
+  using namespace quantumdata;
+
+  // a qubit state with a phase between its two levels, and a mode state with a phase between neighbouring levels
+  StateVector<1> psiQ({2},multiarray::zeroInit<dcomp>);
+  psiQ(0)=.6; psiQ(1)=std::polar(.8,.7);
+
+  const size_t cutoff=5;
+  StateVector<1> psiM({cutoff},multiarray::zeroInit<dcomp>);
+  for (size_t n=0; n<cutoff; ++n) psiM(n)=std::polar(1./(1.+n),.4*n*n);
+  renorm(psiM);
+
+  // ⟨A⟩ = ⟨ψ|Aψ⟩ with the dense matrix of the operator
+  const auto expectation = [] (const CMatrix& A, const StateVector<1>& psi) {
+    dcomp res=0;
+    for (size_t i=0; i<psi.extents[0]; ++i) for (size_t j=0; j<psi.extents[0]; ++j) res+=std::conj(psi(i))*A(i,j)*psi(j);
+    return res;
+  };
+
+  const dcomp polarization=hana::at_c<1>(qbit::expectationValues(LDO<StateVector,1>{psiQ.constView()})).value,
+              ladder=hana::at_c<2>(mode::expectationValues(LDO<StateVector,1>{psiM.constView()})).value;
+
+  CHECK(std::abs(polarization-expectation(densify(qbit::multidiagonal::sminus()),psiQ))<tol);
+  CHECK(std::abs(ladder-expectation(densify(mode::aOp(cutoff)),psiM))<tol);
+  CHECK(std::abs(polarization.imag())>.1); // so that the conjugate, ⟨σ⁺⟩, would not pass
 }
