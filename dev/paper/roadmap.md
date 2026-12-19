@@ -119,9 +119,10 @@ closed.
 
 ### Phase 1: Correct trajectories, robust runs (M1)
 
-1. S1: #32 (H_eff misses the identity term), #43 (continuation restarts from t = 0).
-2. S2: #31, #33, #35, #36, #44.
-3. S3 and S4: #37, #38, #45–#50, #39–#41; bit-exact continuation (#95, #96).
+1. ~~S1: #32 (H_eff misses the identity term), #43 (continuation restarts from t = 0).~~ Done 2026-12-19,
+   together with #33, #40 and #48, which the two fixes needed.
+2. S2: #31, #35, #36, #44.
+3. S3 and S4: #37, #38, #45–#47, #49, #50, #39, #41; bit-exact continuation (#95, #96).
 4. The physics tests grow with each fix (#52): Mode (coherent state, thermal state), Qbit (Rabi
    oscillations), Jaynes–Cummings (vacuum Rabi splitting), the random streams.
 
