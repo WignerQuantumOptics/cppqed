@@ -83,17 +83,32 @@ auto partialTrace(LDO<StateVector,RANK> matrix, const std::vector<size_t>& offse
 }
 
 
+/// The same with the offsets of the slices calculated from the extents and strides of `matrix`, which may hence be a slice of a larger state (#36)
 template<auto retainedAxes, size_t RANK>
-auto partialTrace(LDO<DensityOperator,RANK> matrix, const std::vector<size_t>& offsets, auto&& function, auto plus)
+auto partialTrace(LDO<StateVector,RANK> matrix, auto&& function, auto plus)
 {
-  std::vector<size_t> diagonalOffsets(offsets.size());
-  std::ranges::transform(offsets, diagonalOffsets.begin(), [&] (size_t v) {return v * ( std::lround(std::sqrt(matrix.dataView.size())) + 1 ) ; } ) ;
+  return partialTrace<retainedAxes,RANK>(matrix,slice_iterator::calculateSlicesOffsets<retainedAxes>(matrix.extents,matrix.strides),FWD(function),plus);
+}
+
+
+/// The slices of a density operator are diagonal in the dummy indices
+/**
+ * A step along a dummy axis therefore moves by the stride of its row index plus that of its column index.
+ * The offsets follow from the extents and strides of `matrix`, which may be a slice of a larger density operator (#36).
+ */
+template<auto retainedAxes, size_t RANK>
+auto partialTrace(LDO<DensityOperator,RANK> matrix, auto&& function, auto plus)
+{
+  Extents<RANK> extents, diagonalStrides;
+  for (size_t i=0; i<RANK; ++i) {extents[i]=matrix.extents[i]; diagonalStrides[i]=matrix.strides[i]+matrix.strides[i+RANK];}
+
+  const auto diagonalOffsets{slice_iterator::calculateSlicesOffsets<retainedAxes>(extents,diagonalStrides)};
 
   return std::ranges::fold_left_first(
-    sliceRange<extendedAxes<retainedAxes,RANK>>(matrix,diagonalOffsets) | 
+    sliceRange<extendedAxes<retainedAxes,RANK>>(matrix,diagonalOffsets) |
     std::views::transform([] (auto slice) {return LDO<DensityOperator,size(retainedAxes)>{slice};} ) |
     std::views::transform(function), plus ).value();
- 
+
 }
 
 

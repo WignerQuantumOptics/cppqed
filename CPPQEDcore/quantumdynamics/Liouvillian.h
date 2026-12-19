@@ -23,7 +23,7 @@ using Jump = std::variant<TimeDependentJump<RANK>,TimeIndependentJump<RANK>>;
 
 
 template <size_t RANK>
-void applyJump(Jump<RANK> jump, double t, StateVectorView<RANK> psi)
+void applyJump(const Jump<RANK>& jump, double t, StateVectorView<RANK> psi)
 {
   std::visit(overload{
     [&] (const TimeDependentJump<RANK>& j) {j(t,psi);},
@@ -43,7 +43,7 @@ using Rate = std::variant<TimeDependentRate<RANK>,TimeIndependentRate<RANK>>;
 
 
 template <size_t RANK>
-double calculateRate(Rate<RANK> rate, double t, StateVectorConstView<RANK> psi)
+double calculateRate(const Rate<RANK>& rate, double t, StateVectorConstView<RANK> psi)
 {
   return std::visit(overload{
     [&] (const TimeDependentRate<RANK>& r) {return r(t,psi);},
@@ -63,7 +63,7 @@ using Superoperator = std::variant<TimeDependentSuperoperator<RANK>,TimeIndepend
 
 
 template <size_t RANK>
-void applySuperoperator(Superoperator<RANK> sup, double t, DensityOperatorConstView<RANK> rho, DensityOperatorView<RANK>& drhodt)
+void applySuperoperator(const Superoperator<RANK>& sup, double t, DensityOperatorConstView<RANK> rho, DensityOperatorView<RANK>& drhodt)
 {
   return std::visit(overload{
     [&] (const TimeDependentSuperoperator<RANK>& s) {s(t,rho,drhodt);},

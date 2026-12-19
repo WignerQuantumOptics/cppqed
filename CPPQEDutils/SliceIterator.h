@@ -118,6 +118,42 @@ auto cso(Extents<RANK> extents)
 }
 
 
+/// The offsets of the slices of a view along `retainedAxes`, kept for the extents and strides they were calculated for
+/**
+ * The offsets depend on the strides of the view that is sliced. A whole array has the strides that follow from its
+ * extents, but a slice of a larger array, which is what a composite nested in another one gets, has the strides of
+ * that larger array (#36). So the offsets are asked for with the view at hand, and recalculated only when its extents
+ * or strides differ from those of the last one.
+ *
+ * To be captured by value in the functionals that iterate over slices: the cache is `mutable`, since those are `const`.
+ */
+template <auto retainedAxes, size_t RANK>
+class SliceOffsets
+{
+public:
+  SliceOffsets() = default; ///< calculates at the first call
+
+  /// Calculates for a whole array of the given extents
+  explicit SliceOffsets(Extents<RANK> extents)
+    : extents_{extents}, strides_{multiarray::calculateStrides(extents)}, offsets_{slice_iterator::calculateSlicesOffsets<retainedAxes>(extents_,strides_)} {}
+
+  const std::vector<size_t>& operator()(Extents<RANK> extents, Extents<RANK> strides) const
+  {
+    if (extents!=extents_ || strides!=strides_) offsets_=slice_iterator::calculateSlicesOffsets<retainedAxes>(extents_=extents,strides_=strides);
+    return offsets_;
+  }
+
+  /// The offsets of the slices of `mav`. The reference holds until the next call with a view of other extents or strides
+  template <typename T>
+  const std::vector<size_t>& operator()(MultiArrayView<T,RANK> mav) const {return (*this)(mav.extents,mav.strides);}
+
+private:
+  mutable Extents<RANK> extents_{}, strides_{};
+  mutable std::vector<size_t> offsets_;
+
+};
+
+
 template <auto retainedAxes, typename T, size_t RANK>
 auto sliceRangeSimple(MultiArrayView<T,RANK> mav, const std::vector<size_t>& offsets)
 requires slice_iterator::consistent<retainedAxes,RANK>
