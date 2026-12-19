@@ -89,6 +89,9 @@ struct Pars<pcg64,BASE> : BASE
 {
   unsigned long seed, prngStream; ///< PCG64 generator seed and ordinal of independent stream
 
+  /// The option parser keeps the addresses of the members: a copy would be left with its defaults (#50)
+  Pars(const Pars&) = delete; Pars& operator=(const Pars&) = delete;
+
   Pars(popl::OptionParser& op) : BASE{op}
   {
     add(op,"Random number generator",

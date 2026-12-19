@@ -137,8 +137,17 @@ void add_dispatch(std::string mod, popl::OptionParser& op, to_json_converter& tj
 }
 
 
+/// Base of the aggregates of parameters that describe themselves in JSON
+/**
+ * Neither copyable nor movable, like every aggregate of parameters: the option parser keeps the address of each bound
+ * member, and so do the converters in `tjc`. A copy, or an object moved elsewhere, would be left behind by the parser,
+ * and keep its defaults without a word (#50).
+ */
 struct JSONizable
 {
+  JSONizable() = default;
+  JSONizable(const JSONizable&) = delete; JSONizable& operator=(const JSONizable&) = delete;
+
   to_json_converter tjc;
 
   /// JSONize
