@@ -8,7 +8,6 @@ usage: runControl.py EXECUTABLE
 with a nonzero --dc it is a contradiction that stops the run.
 """
 import os
-import resource
 import subprocess
 import sys
 import tempfile
@@ -18,8 +17,7 @@ GRID = [0, 0.25, 0.5, 0.75, 1]
 
 
 def run(executable, *args):
-    no_core = lambda: resource.setrlimit(resource.RLIMIT_CORE, (0, 0))  # a refused run ends in abort()
-    return subprocess.run([executable, *SYSTEM, '--o', 'out', *args], capture_output=True, text=True, preexec_fn=no_core)
+    return subprocess.run([executable, *SYSTEM, '--o', 'out', *args], capture_output=True, text=True)
 
 
 def lines(name='out'):
@@ -78,8 +76,8 @@ def dc_mode_by_default(executable):
 def dc_with_dt_is_refused(executable):
     for interval in (['--Dt', '0.25'], ['--NDt', '4']):
         result = run(executable, '--T', '1', '--dc', '5', *interval)
-        check(result.returncode != 0, f"--dc 5 with {' '.join(interval)} must stop the run")
-        check('--dc' in result.stderr and '--Dt' in result.stderr, f'unexpected message:\n{result.stderr}')
+        check(result.returncode == 1, f"--dc 5 with {' '.join(interval)}: exit code {result.returncode}, expected 1 (#102)")
+        check('--dc' in result.stderr and '--Dt' in result.stderr and 'terminate called' not in result.stderr, f'unexpected message:\n{result.stderr}')
         check(not os.path.exists('out') or not times(), 'the refused run produced data')
 
 

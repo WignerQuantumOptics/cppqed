@@ -18,7 +18,6 @@ A run continues an earlier one when its trajectory file exists. The scenarios:
 A kill is emulated by cutting the files of a finished run, so the test is deterministic.
 """
 import os
-import resource
 import shutil
 import subprocess
 import sys
@@ -29,9 +28,13 @@ SYSTEM = '--etam 2 --kappam 1 --deltam 0 --deltaq 0 --g 1 --gamma_mq 1 --cutoffm
 
 def run(executable, name, T, *more, Dt=0.1):
     """Runs up to time T with the output NAME, in the current directory."""
-    no_core = lambda: resource.setrlimit(resource.RLIMIT_CORE, (0, 0))  # a refused run ends in abort()
-    return subprocess.run([executable, *SYSTEM, '--Dt', str(Dt), '--T', str(T), '--o', name, *more],
-                          capture_output=True, text=True, preexec_fn=no_core)
+    return subprocess.run([executable, *SYSTEM, '--Dt', str(Dt), '--T', str(T), '--o', name, *more], capture_output=True, text=True)
+
+
+def refused(result, message):
+    """A run that refuses to start says why, and no more, and exits with code 1 (#102)."""
+    check(result.returncode == 1, f'exit code {result.returncode} of a run that must refuse to start, expected 1')
+    check(message in result.stderr and 'terminate called' not in result.stderr, f'unexpected message:\n{result.stderr}')
 
 
 def read(name):
@@ -106,8 +109,7 @@ def no_state(executable):
     write('a.state', b'')
     before = read('a')
     result = run(executable, 'a', 2)
-    check(result.returncode != 0, 'a run without a state to continue from must fail')
-    check('no complete state' in result.stderr, f'unexpected message:\n{result.stderr}')
+    refused(result, 'no complete state')
     check(read('a') == before, 'the refused run changed the output')
 
 
@@ -116,8 +118,7 @@ def foreign_state(executable):
     shutil.copy('e.state', 'd.state')
     before = read('d')
     result = run(executable, 'd', 2)
-    check(result.returncode != 0, 'a run whose state is not at a time of its output must fail')
-    check('no data line at that time' in result.stderr, f'unexpected message:\n{result.stderr}')
+    refused(result, 'no data line at that time')
     check(read('d') == before, 'the refused run changed the output')
 
 
