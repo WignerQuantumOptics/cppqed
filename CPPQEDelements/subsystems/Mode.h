@@ -43,11 +43,26 @@ inline auto hamiltonian(size_t cutoff, dcomp z, double omegaKerr, dcomp eta)
   return ham;
 }
 
+/// The non-Hermitian Hamiltonian of a mode with photon loss and, at finite temperature, photon gain, stored as H/i
+/**
+ * Its anti-Hermitian part has to be the full ½ΣJ†J = κ(n_th+1) a†a + κ n_th aa† of the two jump operators, because
+ * the integrating quantum-jump algorithm relies on d‖ψ‖²/dt = −Σ‖Jψ‖². The number operator with
+ * z = κ(2n_th+1) − iδ holds only the part proportional to n. What remains is κ n_th (aa† − a†a): for the truncated
+ * operators this is κ n_th on every level except the last, which the truncated a† cannot raise. Without it, a thermal
+ * mode in vacuum never jumps (#32).
+ */
 inline auto hamiltonian(size_t cutoff, double delta, double omegaKerr, dcomp eta, double kappa, double nTh)
 {
-  return hamiltonian(cutoff,
-                     {kappa*(2*nTh+1),-delta},
-                     omegaKerr,eta);
+  auto ham{hamiltonian(cutoff,
+                       {kappa*(2*nTh+1),-delta},
+                       omegaKerr,eta)};
+
+  if (kappa && nTh) {
+    MultiDiagonal a{aOp(cutoff)}, aDag{aDagOp(cutoff)};
+    ham-=(kappa*nTh) * (a*aDag-aDag*a);
+  }
+
+  return ham;
 }
 
 
@@ -78,14 +93,12 @@ inline auto make(size_t cutoff, double delta, double omegaKerr, dcomp eta, doubl
 {
   Liouvillian<1> liouvillian;
 
-  dcomp z{kappa*(2*nTh+1),-delta};
-
   if (kappa) {
     liouvillian.push_back(photonLoss(kappa,nTh));
     if (nTh) liouvillian.push_back(photonGain(kappa,nTh));
   }
 
-  return std::make_tuple( cutoff, hamiltonian(cutoff,z,omegaKerr,eta), liouvillian, expectationValues, descr );
+  return std::make_tuple( cutoff, hamiltonian(cutoff,delta,omegaKerr,eta,kappa,nTh), liouvillian, expectationValues, descr );
 
 }
 

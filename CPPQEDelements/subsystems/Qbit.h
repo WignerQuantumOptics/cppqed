@@ -18,8 +18,16 @@ inline auto diagonalH(dcomp z) { return [=] (StateVectorConstView<1> psi, StateV
 
 inline auto offDiagonalH(dcomp eta) { return [=] (StateVectorConstView<1> psi, StateVectorView<1> dpsidt) {dpsidt(0)+=-conj(eta)*psi(1); dpsidt(1)+=eta*psi(0);}; }
 
-inline auto fullH(dcomp z, dcomp eta) { return [diag=diagonalH(z),offDiag=offDiagonalH(eta)] (StateVectorConstView<1> psi, StateVectorView<1> dpsidt) {
+/// The non-Hermitian Hamiltonian of the qubit, as H/i
+/**
+ * Its anti-Hermitian part has to be the full ½ΣJ†J = γ₋|1⟩⟨1| + γ₊|0⟩⟨0| = (γ₋−γ₊)|1⟩⟨1| + γ₊ of the two jump operators,
+ * because the integrating quantum-jump algorithm relies on d‖ψ‖²/dt = −Σ‖Jψ‖². `diagonalH(z)` with z = γ₋ − γ₊ − iδ
+ * holds the part on level 1, and `gamma_p` adds the part proportional to the identity. Without it, a qubit in its
+ * lower state never jumps upwards (#32).
+ */
+inline auto fullH(dcomp z, dcomp eta, double gamma_p=0) { return [diag=diagonalH(z),offDiag=offDiagonalH(eta),gamma_p] (StateVectorConstView<1> psi, StateVectorView<1> dpsidt) {
   diag(psi,dpsidt); offDiag(psi,dpsidt);
+  if (gamma_p) {dpsidt(0)-=gamma_p*psi(0); dpsidt(1)-=gamma_p*psi(1);}
 };}
 
 // ::cppqedutils::LogTree label(decltype(diagonalH(dcomp{}))) { return {"diagonalH"}; }
@@ -52,15 +60,16 @@ inline constexpr auto expectationValues = [] (lazy_density_operator<1> auto rho)
 };
 
 
+/// `zSch` is the complex frequency of level 1 without the part of the decay proportional to the identity: γ₋ − γ₊ − iδ (cf. fullH)
 inline auto make(dcomp zSch/*, dcomp zI*/, dcomp eta, double gamma_m, double gamma_p/*, double gamma_phi*/, const json::object& descr)
 {
   Liouvillian<1> liouvillian;
 
   if (gamma_m) liouvillian.push_back(loss(gamma_m));
-  if (gamma_p) liouvillian.push_back(gain(gamma_m));
+  if (gamma_p) liouvillian.push_back(gain(gamma_p));
   // if (gamma_phi) liouvillian.emplace(dephasing(gamma_phi));
 
-  return std::make_tuple(2, fullH(zSch,eta), liouvillian, expectationValues, descr); //makeHamiltonianCollection<1>(diagonalH(zSch)/*,{"diagI",propagator(zI)}*/,offDiagonalH(eta)),
+  return std::make_tuple(2, fullH(zSch,eta,gamma_p), liouvillian, expectationValues, descr); //makeHamiltonianCollection<1>(diagonalH(zSch)/*,{"diagI",propagator(zI)}*/,offDiagonalH(eta)),
 }
 
 

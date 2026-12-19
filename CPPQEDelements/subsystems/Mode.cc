@@ -85,9 +85,9 @@ Lindblad<1> mode::photonGain(double kappa, double nTh)
   return {
     .label{"photon gain"},
     .jump{aDagJump(sqrt(fact))},
-    .rate{ [=] (StateVectorConstView<1> psi) {
+    .rate{ [=] (StateVectorConstView<1> psi) { // ‖Jψ‖² of the truncated a†, which cannot raise the last level (#40)
       double res=0;
-      for (size_t n=0; n<psi.extents[0]; ++n) res+=(n+1)*sqrAbs(psi(n));
+      for (size_t n=0; n+1<psi.extents[0]; ++n) res+=(n+1)*sqrAbs(psi(n));
       return fact*res;
     }},
     .superoperator{aDagSuperoperator(sqrt(fact))}

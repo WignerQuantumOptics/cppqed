@@ -1,0 +1,131 @@
+// Copyright András Vukics 2026. Distributed under the Boost Software License, Version 1.0. (See accompanying file LICENSE.txt)
+// The non-Hermitian Hamiltonians of Mode and Qbit against their jump operators (#32, #33, #40),
+// and thermal equilibrium along a quantum-jump trajectory.
+#include "Mode.h"
+#include "Qbit.h"
+#include "QuantumJumpMonteCarlo.h"
+
+#include "pcg_random.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+
+#include <cmath>
+
+using namespace cppqedutils; using namespace quantumdata; using namespace quantumdynamics; using namespace quantumtrajectory;
+using Catch::Matchers::WithinAbs;
+
+namespace {
+
+constexpr double tol = 1e-12;
+
+/// A normalized state with every level occupied, the last one included
+StateVector<1> probe(size_t dim)
+{
+  StateVector<1> psi({dim},multiarray::zeroInit<dcomp>);
+  for (size_t n=0; n<dim; ++n) psi(n)=std::polar(1./(1.+n),.7*n*n);
+  renorm(psi);
+  return psi;
+}
+
+StateVector<1> level(size_t n, size_t dim)
+{
+  StateVector<1> psi({dim},multiarray::zeroInit<dcomp>);
+  psi(n)=1.;
+  return psi;
+}
+
+/// d‖ψ‖²/dt under a Hamiltonian, which adds (H/i)ψ to dψ/dt: 2 Re⟨ψ|(H/i)ψ⟩
+double normSqrDerivative(const auto& ha, const StateVector<1>& psi)
+{
+  StateVector<1> dpsidt(psi.extents,multiarray::zeroInit<dcomp>);
+  applyHamiltonian<1>(ha,0.,psi,dpsidt.mutableView(),0.);
+  double res=0;
+  for (size_t n=0; n<psi.extents[0]; ++n) res+=2*real(conj(psi(n))*dpsidt(n));
+  return res;
+}
+
+/// What the integrating quantum-jump algorithm relies on: each rate is ‖Jψ‖², and the norm decays by their sum
+void checkNormDecay(const auto& ha, const Liouvillian<1>& li, const StateVector<1>& psi)
+{
+  double sum=0;
+  for (const auto& l : li) {
+    const double rate=calculateRate<1>(l.rate,0.,psi);
+    StateVector<1> jumped{copy(psi)};
+    applyJump<1>(l.jump,0.,jumped.mutableView());
+    CAPTURE(l.label);
+    CHECK_THAT(rate, WithinAbs(normSqr(jumped),tol));
+    sum+=rate;
+  }
+  CHECK_THAT(normSqrDerivative(ha,psi), WithinAbs(-sum,tol));
+}
+
+using Pars=trajectory::Pars<qjmc::Pars<qjmc::Algorithm::integrating,pcg64>>;
+
+/// A single trajectory in memory, sampled at intervals Dt up to T
+auto sample(const auto& ha, const Liouvillian<1>& li, const auto& ev, StateVector<1> psi, double T, double Dt)
+{
+  auto op=optionParser();
+  Pars p{op};
+  p.T=T; p.dc=0; p.Dt=Dt;
+  auto traj{qjmc::make<qjmc::Algorithm::integrating,ODE_EngineBoost>(ha,li,ev,json::object{},std::move(psi),p)};
+  return run(traj,p,trajectory::observerNoOp,false,true);
+}
+
+/// The time average of the first streamed value, leaving out the transient before `from`
+double timeAverage(const auto& stream, double from)
+{
+  double sum=0; size_t n=0;
+  for (const auto& [t,dtDid,tdp] : stream) if (t>=from) {sum+=hana::at_c<0>(tdp).value; ++n;}
+  return sum/n;
+}
+
+} // anonymous
+
+
+TEST_CASE("Mode: the anti-Hermitian part of H is ½ΣJ†J of the truncated jumps, so d‖ψ‖²/dt = −Σ‖Jψ‖² — #32, #40", "[mode][qjmc]")
+{
+  const size_t cutoff=8;
+  for (auto [kappa,nTh] : {std::pair{1.,0.}, std::pair{1.,1.}, std::pair{.4,2.5}}) {
+    CAPTURE(kappa,nTh);
+    const auto [dim,ha,li,ev,descr]=mode::make(cutoff,-3.,.2,dcomp{.6,-.3},kappa,nTh,json::object{}); // detuning, Kerr and drive are Hermitian
+    checkNormDecay(ha,li,probe(cutoff));
+    checkNormDecay(ha,li,level(cutoff-1,cutoff)); // on the last level only loss acts: the truncated a† cannot raise it
+    CHECK_THAT(normSqrDerivative(ha,level(0,cutoff)), WithinAbs(-2*kappa*nTh,tol)); // the vacuum decays by photon gain alone
+  }
+}
+
+
+TEST_CASE("Qbit: the anti-Hermitian part of H is γ₋|1⟩⟨1| + γ₊|0⟩⟨0|, so d‖ψ‖²/dt = −Σ‖Jψ‖² — #32, #33", "[qbit][qjmc]")
+{
+  for (auto [gamma_m,gamma_p] : {std::pair{1.5,0.}, std::pair{1.5,.4}, std::pair{0.,.4}}) {
+    CAPTURE(gamma_m,gamma_p);
+    const auto [dim,ha,li,ev,descr]=qbit::make(2.,dcomp{.7,.2},gamma_m,gamma_p,json::object{}); // detuning and drive are Hermitian
+    checkNormDecay(ha,li,probe(2));
+    CHECK_THAT(normSqrDerivative(ha,level(0,2)), WithinAbs(-2*gamma_p,tol)); // the lower state decays by gain alone
+    CHECK_THAT(normSqrDerivative(ha,level(1,2)), WithinAbs(-2*gamma_m,tol));
+  }
+}
+
+
+TEST_CASE("Mode: started from vacuum, a thermal mode reaches ⟨n⟩ = n_th along a trajectory — #32", "[mode][qjmc][physics]")
+{
+  const double kappa=1., nTh=1.;
+  const auto [cutoff,ha,li,ev,descr]=mode::make(25,0.,0.,0.,kappa,nTh,json::object{});
+  const auto stream{sample(ha,li,ev,mode::fock(0,cutoff),400.,.1)};
+
+  // n(t) jumps between Fock states, with variance n_th(n_th+1) = 2 and correlation time 1/(2κ):
+  // the standard deviation of its average over T = 400 is about √(2/T) = 0.07
+  CHECK_THAT(timeAverage(stream,5.), WithinAbs(nTh,.3));
+}
+
+
+TEST_CASE("Qbit: with loss and gain, the lower state is occupied with γ₋/(γ₋+γ₊) along a trajectory — #32, #33", "[qbit][qjmc][physics]")
+{
+  const double gamma_m=1., gamma_p=.5;
+  const auto [dim,ha,li,ev,descr]=qbit::make(0.,0.,gamma_m,gamma_p,json::object{});
+  const auto stream{sample(ha,li,ev,level(0,2),400.,.1)};
+
+  // a telegraph process with variance 2/9 and correlation time 1/(2(γ₋+γ₊)): standard deviation of the average about 0.02
+  CHECK_THAT(timeAverage(stream,5.), WithinAbs(gamma_m/(gamma_m+gamma_p),.1));
+}
