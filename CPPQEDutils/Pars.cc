@@ -48,11 +48,14 @@ void parse(popl::OptionParser& op, int argc, const char* const argv[])
     exit(0);
   }
 
-  // show all non option arguments (those without "-o" or "--option")
-  for (const auto& non_option_arg: op.non_option_args())
-    cerr << "non_option_args: " << non_option_arg << "\n";
-
-  // show unknown options (undefined ones, like "-u" or "--undefined")
-  for (const auto& unknown_option: op.unknown_options())
-    cerr << "unknown_options: " << unknown_option << "\n";
+  // An option that isn’t known (a typo, most likely) or an argument that belongs to no option stops the run:
+  // going on with the defaults would run every task of a job array with the wrong parameters (#44)
+  if (!op.unknown_options().empty() || !op.non_option_args().empty()) {
+    for (const auto& unknown_option: op.unknown_options())
+      cerr << argv[0] << ": unknown option " << unknown_option << "\n";
+    for (const auto& non_option_arg: op.non_option_args())
+      cerr << argv[0] << ": argument without an option: " << non_option_arg << "\n";
+    cerr << "Nothing was run. --help lists the options.\n";
+    exit(EXIT_FAILURE);
+  }
 }
