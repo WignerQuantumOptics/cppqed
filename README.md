@@ -34,7 +34,7 @@ If you are exploring a new system interactively, use QuTiP. If you are running t
 - **Compile-time tensor product structure.** The `RANK` (number of subsystems) and the axes retained in any partial operation are non-type template parameters, resolved entirely at compile time. You pay the compilation cost once; every trajectory runs at full speed.
 - **C++20 concepts and Boost.Hana sequences** replace the v2 template metaprogramming maze. Composite system Hamiltonians are heterogeneous Hana tuples; composition is recursive and zero-overhead.
 - **Multi-diagonal sparse operators.** The generators of quantum-optical dynamics (ladder, number, Kerr, two-photon drive, Jaynes–Cummings coupling) are multi-diagonal in the Fock basis; the unitaries they generate (displacement, squeezing) are not. `MultiDiagonal` is closed under composition, direct product, and Hermitian conjugation, with exact offset arithmetic.
-- **Unified trajectory driver.** A single `run()` function handles checkpointing, the continuation of a finished run, adaptive output density, and structured JSON logging. (Not there yet for unattended jobs: autostopping at steady state is broken, and a job killed mid-run restarts from t = 0 when resubmitted, [#43](https://github.com/WignerQuantumOptics/cppqed/issues/43).)
+- **Unified trajectory driver.** A single `run()` function handles checkpointing, the continuation of a finished run, adaptive output density, and structured JSON logging. A killed job that is resubmitted goes on from its last saved state (`--sdf`); without one it stops with an error instead of starting over. (Not there yet: autostopping at steady state is broken.)
 - **QJMC ensemble parallelism.** The natural HTC model: submit N independent single-trajectory jobs; average in post-processing. `pcg64` provides provably independent parallel streams.
 - **Master equation.** Lindblad master equation on full density operators, using the same `H/i` convention and non-Hermitian picture as QJMC — state-vector operations are broadcast directly over density operator indices. **Not usable at present:** `Master.h` is written against an API removed in 2024 and does not compile ([#26](https://github.com/WignerQuantumOptics/cppqed/issues/26)); it is being ported and re-verified ([#15](https://github.com/WignerQuantumOptics/cppqed/issues/15)).
 
@@ -192,7 +192,7 @@ Two papers are in preparation for *SciPost Physics Codebases*:
 
 ## Status
 
-C++QED v3 is under active development. The Jaynes-Cummings QJMC example compiles and runs, and CI checks it against a reference trajectory. Not working yet: the master equation, ensembles within one process, exact propagators (the interaction picture), autostopping, and the stepwise QJMC algorithm. Open items are tracked in the [issue tracker](https://github.com/WignerQuantumOptics/cppqed/issues) and described in the [Developer Guide](https://wignerquantumoptics.github.io/cppqed/) (§7).
+C++QED v3 is under active development. The Jaynes-Cummings QJMC example compiles and runs, and CI checks it against a reference trajectory. Not working yet: the master equation, ensembles within one process, exact propagators (the interaction picture), and autostopping. v2's stepwise QJMC algorithm is not ported. Open items are tracked in the [issue tracker](https://github.com/WignerQuantumOptics/cppqed/issues) and described in the [Developer Guide](https://wignerquantumoptics.github.io/cppqed/) (§7).
 
 ---
 

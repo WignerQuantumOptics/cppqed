@@ -53,11 +53,11 @@ Three things fix the requirements.
 | Ensembles with independent random streams | `makeEnsemble`, the stream fix | M4: #59 |
 | Autostop | | M4: #60 |
 | Motional degree of freedom, exact kinetic propagation | | M5: #63 |
-| Criterion: benchmarking tests | framework benchmarks in the repository | M7: #80, #53, #56; M3: #91 |
-| Criterion: an example application in detail | example executables | M7: #99 |
+| Criterion: benchmarking tests | framework benchmarks against three frameworks (D4), in the repository | M7: #80, #53, #56; M3: #91 |
+| Criterion: an example application in detail | three example executables (D3), the multilevel system for the third | M7: #99, #101 |
 | Criterion: programming standards throughout the source | no dead code, no stubs, the remaining defects | M7: #54, #62, #55, #61 |
 | Criterion: complete documentation | install, run, tutorials, API | M6: #64 |
-| Criteria: context, added value, need | the manuscript: v2, QuTiP, QuantumOptics.jl; the cluster niche; physics published with v2 | manuscript |
+| Criteria: context, added value, need | the manuscript: v2, QuTiP, QuantumOptics.jl, Qiskit Dynamics; the cluster niche; physics published with v2 | manuscript |
 
 How the journal handles the code (same page):
 - The accepted source release is hosted on the journal's own git platform and gets a DOI of its own. A citation
@@ -71,7 +71,8 @@ How the journal handles the code (same page):
 
 ## 3. Scope
 
-**In:** everything in the table above. That is M1–M6 as they stand, plus M7.
+**In:** everything in the table above. That is M1–M6 as they stand, plus M7, which since D3 includes the
+multilevel system (#101).
 
 **Not on the path.** These stay unscheduled, and the paper's outlook mentions them at most:
 `std::mdspan` (#20, #75–#79), GPUs, HDF5 (#67), the `OBSERVER` unification (#66), compile-time leading
@@ -92,38 +93,29 @@ The phases follow the milestones, then evidence, freeze and release, and submiss
 The longest chain is M1 → #57 → #98 → #63, so the propagators can start as soon as the S1/S2 items of M1 are
 closed.
 
-### Phase 0: Decisions [A]
+### Phase 0: Decisions [A] — decided 2026-12-19
 
-None of these blocks Phases 1 and 2. Each has a recommendation, and the recorded intent where there is one.
-
-- **D1. Authors and acknowledgements.** Paper 1 has a sole author and acknowledges AI assistance. The v2 papers
-  had co-authors, and some build files still carry a v2 co-author's copyright line.
-- **D2. Is the motional degree of freedom in the first submission?** Recorded intent: yes (§7.10).
-  Recommendation: keep it. It is where the interaction picture matters most (a quadratic spectrum), and
-  Paper 1's introduction leans on it. It is also the largest single item on the path (Phase 5).
-- **D3. The example application presented in detail.** Recommendation: the photon-blockade breakdown of the
-  driven Jaynes–Cummings model. It is physics published with v2 (README), and it needs single trajectories,
-  an ensemble, the master equation at a small cutoff, and a parameter sweep as a job array: every part of
-  the framework except the particle. A particle in a cavity as a second, shorter example (#99).
-- **D4. Benchmarks: against what, and where.** Recorded: QuTiP and QuantumOptics.jl (#80). Recommendation:
-  time to solution at equal accuracy against the dimension of the Hilbert space, for a single trajectory,
-  an ensemble and the master equation, on the two machines of Paper 1. Paper 1 says its comparison "is one
-  of formats […] and not one of frameworks", so this paper is where frameworks are compared. QuTiP and Julia
-  have to be installed on the benchmark machine **[A]**.
-- **D5. The stepwise algorithm (#58): port it, or leave it out of v3.** Recommendation: decide after #57. If it
-  isn't ported, remove the broken path before the release.
-- **D6. Renames visible to users, before the listings are written.** `qbit` → `qubit` (#73), acronym casing
-  (#70), and the library's names in the global namespace (lib#33: `dcomp`, `FWD`, …), which C++QED's code
-  and the paper's listings use throughout. After publication a rename breaks the paper's listings.
-  Recommendation: decide the three together and apply them at the freeze (Phase 7).
-- **D7. The version and tag of the paper's release** (#100). The tag `3.0.0` has existed since 2022-04-05, on
-  a prototype commit, without a GitHub release. Recommendation: rename it to `3.0.0-prototype` (this
-  rewrites a pushed tag, so it needs András's OK) and release the paper's version as `v3.0.0`. Otherwise
-  the paper's release is `v3.1.0`.
-- **D8. Where `SliceIterator.h` lives** (#24). Paper 1 describes slicing as C++QED's. Recommendation: close
-  #24 with "stays in C++QED".
-- **D9. The manuscript's home.** A new Overleaf project **[A]**, cloned next to Paper 1's, starting from Paper
-  1's set-up (SciPost class, zref-clever, minted).
+- **D1. Authors and acknowledgements.** András alone, as for Paper 1, with Claude's assistance acknowledged.
+- **D2. The motional degree of freedom is in the first submission.**
+- **D3. Three example applications** (#99):
+  1. the photon-blockade breakdown of the driven Jaynes–Cummings model, in detail: single trajectories, an
+     ensemble, the master equation at a small cutoff, and a parameter sweep as a job array;
+  2. a cavity with moving atoms;
+  3. a multilevel ion with harmonic motion in a trap, coupled to a cavity (v2's ⁴⁰Ca⁺ script: eight levels, a
+     phonon mode and a cavity mode). It needs the multilevel system and its coupling ported from v2 (#101),
+     which was on no milestone, and three subsystems (#35, #36).
+- **D4. Benchmarks against QuTiP, QuantumOptics.jl and Qiskit Dynamics**, all three (#80): time to solution at
+  equal accuracy against the dimension of the Hilbert space, on the two machines of Paper 1. Paper 1 says its
+  comparison "is one of formats […] and not one of frameworks", so this paper is where frameworks are
+  compared. The three have to be installed on the benchmark machine **[A]**.
+- **D5. The stepwise algorithm is left out of v3.** Its broken path is removed (#58).
+- **D6. All three renames:** `qbit` → `qubit` (#73), acronym casing (#70), and the library's names in the
+  global namespace (lib#33: `dcomp`, `FWD`, …). C++QED's are applied together at the freeze (Phase 7). lib#33
+  changes names that Paper 1's listings use, so it has to land in the library before Paper 1 is submitted.
+- **D7. The paper's release is 3.1.0** (tag `v3.1.0`, #100). The tag `3.0.0` of 2022 stays where it is.
+- **D8. `SliceIterator.h` stays in C++QED** (#24, closed).
+- **D9. The manuscript is on Overleaf.** András starts the project and clones it next to Paper 1's; it starts
+  from Paper 1's set-up (SciPost class, zref-clever, minted).
 
 ### Phase 1: Correct trajectories, robust runs (M1)
 
@@ -154,7 +146,6 @@ and resubmitted gives the same output as an uninterrupted one.
 3. #30: Master with a non-unitary U (the picture factors in the superoperators, or the unitary part only).
 4. #91: what the picture brings end to end, in steps, evaluations and run time at fixed accuracy. This is the
    evidence for the paper's claim that the method is numerically essential.
-5. #58, as D5 decides.
 
 ✔ `jc_qjmc` with and without the picture agrees within the ODE tolerance. The results of #91 are in the
 repository.
@@ -179,19 +170,22 @@ wave packet (interaction against Schrödinger picture), oscillation in a lattice
 
 1. #56 first: the offsets cache is rebuilt on every call today, which would be measured into every number.
 2. Benchmarks kept in the repository the way the library keeps them: a driver, the raw results of each
-   session, and a script that generates the paper's tables from them (#80, #53). The trajectory cases can
-   start after Phase 1, Master after Phase 2, the picture after Phase 3.
-3. The example applications of D3, with the scripts for their figures (#99).
+   session, and a script that generates the paper's tables from them (#80, #53), against the three
+   frameworks of D4. The trajectory cases can start after Phase 1, Master after Phase 2, the picture after
+   Phase 3.
+3. The three example applications of D3, with the scripts for their figures (#99). The third needs the
+   multilevel system first (#101).
 
 ✔ Every number and figure of the manuscript is generated from results in the repository.
 
 ### Phase 7: Freeze and release (M6, M7)
 
-1. The renames of D6. Pin a released cppqed-multidiagonal.
-2. #54 (dead v2 code), #62 (each stub implemented or removed), #55, #61, #24.
+1. The renames of D6 (#73, #70, and what lib#33 changes on C++QED's side). Pin a released cppqed-multidiagonal.
+2. #54 (dead v2 code), #58 (the stepwise algorithm removed, D5), #62 (each stub implemented or removed), #55,
+   #61.
 3. Documentation (#64): installing and running, tried on a clean machine; tutorials; the API. README's
    Status section and the guide's §7 rewritten to what is true then.
-4. The release (#100): version, tag, `CITATION.cff`.
+4. The release (#100): 3.1.0 (D7), tag `v3.1.0`, `CITATION.cff`.
 
 ✔ A fresh clone builds, passes `ctest` and runs the paper's examples from the README alone. No S1–S3 issue is
 open. The release contains nothing that doesn't compile or isn't tested.
@@ -201,8 +195,8 @@ open. The release contains nothing that doesn't compile or isn't tested.
 The paper describes concepts; the API documentation describes the software. So most sections don't wait for
 the code.
 
-1. **Now:** the skeleton, each section with its intent as a comment (as Paper 1 started), the bibliography
-   from Paper 1's.
+1. **Once the Overleaf project exists (D9):** the skeleton, each section with its intent as a comment (as
+   Paper 1 started), the bibliography from Paper 1's.
 2. **Any time:** the sections on concepts.
    - Introduction: the niche (one executable per system, thousands of tasks), v1 and v2, what v3 changes.
    - Methods: the adaptive quantum-jump algorithm, the master equation through the state-vector code, the
@@ -224,8 +218,11 @@ the code.
 
 ## 5. Risks
 
-- **The motional degree of freedom is the long pole.** If it slips, D2 is the question to reopen: a first
-  submission without it loses the quadratic-spectrum case and the particle-in-cavity example.
+- **The motional degree of freedom is the long pole.** It is decided to be in (D2), so a slip there moves the
+  submission.
+- **D3 and D4 widen the path.** The third example brings the multilevel system (#101), which was on no
+  milestone, and a third framework to benchmark against means a third set of equivalent models to set up
+  and check.
 - **The framework benchmarks may not flatter.** Paper 1 found the format "not a large speed-up for every
   application". If the comparison with QuTiP and QuantumOptics.jl is close, the case rests on the workflow:
   runs that are checkpointed, resumable and reproducible on a cluster. Phase 1's robustness items carry that

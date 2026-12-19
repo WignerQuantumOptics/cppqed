@@ -24,7 +24,7 @@ License: BSL-1.0. Developer Guide: `docs/`, published at https://wignerquantumop
   - `CPPQEDutils/FrameworkTraits.h` holds only framework extras on top of
     `<multidiagonal/Traits.h>`. Never duplicate symbols that the library already defines
     (`passByValue_v`, `ReferenceMF`, …). Include it directly where its symbols are used.
-  - `SliceIterator.h` exists only here, in `CPPQEDutils/`; where it ends up is open (C-04).
+  - `SliceIterator.h` exists only here, in `CPPQEDutils/`, and stays here (#24, decided 2026-12-19).
 - Source dependencies come through **FetchContent pinned to full commit SHAs**
   (`CPPQEDutils/CMakeLists.txt`): cppqed-multidiagonal, and the upstream popl, pcg-cpp and
   Xoshiro-cpp. There are no submodules any more.
@@ -105,6 +105,10 @@ cmake --build build --target <executable>
   - Hamiltonian functionals *add* `H/i · ψ` to `dψ/dt`.
   - H is generally **non-Hermitian**: in QJMC and Master contexts it is
     `H_eff = H_phys − (i/2) Σ J†J`.
+  - The anti-Hermitian part has to be the *full* ½ΣJ†J of the truncated jumps: the integrating QJMC relies
+    on `d‖ψ‖²/dt = −Σ‖Jψ‖²`, and each rate has to be `‖Jψ‖²` (#32). Mode adds `κ n_th (aa† − a†a)` to
+    `z·n`, which is `κ n_th` on every level but the last; Qbit adds γ₊ on both levels.
+    `tests/unit/testDissipation.cc` checks this for a subsystem's `make`: add new subsystems to it.
   - Three time-dependence levels: `H(psi,dpsidt)`, `H(t−t0,psi,dpsidt)` (interaction
     picture), and `H(t,psi,dpsidt,t0)`.
 - **Exact propagators.** These are per-subsystem diagonal propagators U that are **not
@@ -156,6 +160,10 @@ cmake --build build --target <executable>
     `--streamSwitch`, `--precision`.
   - Runs continue automatically from `<o>.state`, and every output file documents itself.
   - Keep state files binary-exact; continuation requires full precision.
+  - A run continues when its output exists. It then needs a complete state record, and the output is cut
+    back to the data line of that state, found by time and dtDid at `--precision` (#43, #48). Without a
+    state, or with one that isn't at a line of the output, the run stops with an error. Never let it fall
+    back to the initial condition silently. A new run starts a new state file.
 
 ## Current state and known problems
 
@@ -181,11 +189,8 @@ Other known problems:
   priority, because it blocks exact propagation for Qbit (`propagator()` is defined in
   Qbit.cc, but `qbit::make` doesn't use it yet), Mode (where
   `propagator()` needs reinstating), and the future MDoF subsystem.
-- QJMC `stepwise` is broken: it has stale `q.ex`/`q.qsd` references.
-  - Open question before reinstating it: stepwise evolves under the physical H and
-    accounts for decay through rates. It probably needs only the **unitary part** of the
-    propagator, `diag(e^{iδnτ})`. Using Mode's decaying U there would double-count
-    dissipation. v2's old code holds the intended answer.
+- QJMC `stepwise` is broken (stale `q.ex`/`q.qsd` references) and is **not ported to v3** (decided
+  2026-12-19). Its path is to be removed before the release (#58). Don't reinstate it.
 - `makeEnsemble` is commented out, so ensemble runs are disabled.
 - Autostop is **broken**: `AutostopHandlerGeneric` assumes a numeric TDP, but TDPs are
   labelled Hana tuples.
@@ -208,8 +213,8 @@ Other known problems:
 ## Roadmap: migration from v2, not new features
 
 The target is the C++QED paper (SciPost Physics Codebases, after the cppqed-multidiagonal paper).
-`dev/paper/roadmap.md` maps the milestones to what the paper needs, with the open decisions (D1–D9), the
-phases and their checkpoints; milestone M7 and epic #97 hold what the paper needs beyond M1–M6. Keep it
+`dev/paper/roadmap.md` maps the milestones to what the paper needs, with the decisions D1–D9 (taken
+2026-12-19), the phases and their checkpoints; milestone M7 and epic #97 hold what the paper needs beyond M1–M6. Keep it
 current when a phase or a decision closes.
 
 1. Interaction-picture propagators through Mode, Qbit, and MDoF.
@@ -228,7 +233,9 @@ current when a phase or a decision closes.
 5. Documentation and tutorials.
 
 Later or under discussion, so **don't start these unasked**:
-- renames: acronym casing (C-72), `qbit` → `qubit` (C-76). The structural renames are done.
+- renames: acronym casing (#70), `qbit` → `qubit` (#73), and C++QED's side of the library's global names
+  (cppqed-multidiagonal#33). All three are decided (2026-12-19), to be applied in one sweep at the freeze
+  before the paper's release, not earlier. The structural renames are done.
 - compile-time leading subsystem dimensions
 - the `OBSERVER` concept unification in Trajectory.h
 - HDF5 serialization
@@ -240,12 +247,16 @@ Later or under discussion, so **don't start these unasked**:
   - dense-matrix checks of the subsystem operators
   - `testSlicing.cc`: slice order, and slicing, broadcasting and `partialTrace` of a view
     with an offset of its own
+  - `testDissipation.cc`: the non-Hermitian Hamiltonians of Mode and Qbit against their jumps and rates
+    (#32), and thermal equilibrium of both along a trajectory run in memory
   - `testHeaders.cc`, compiled twice as two translation units, so a non-inline
     definition in a framework header fails the link (#51). Keep framework headers
     ODR-clean: `inline` or templates only.
 - `tests/regression/`: `jc_qjmc` against a stored reference (`compareTrajectory.py`).
   Regenerate the reference only for an intended change of results, and say so in the
-  commit message.
+  commit message. `continuation.py` emulates a killed job by cutting the files of a finished run, and
+  checks that the resubmitted run gives the data lines of an uninterrupted one, and that a run without a
+  usable state refuses to continue (#43, #48).
 - Findings ledger: new findings get a GitHub issue; cite `#N` in the test name and the
   commit message. `[!mayfail]` marks a test that documents an open issue, and goes when
   the fix lands.

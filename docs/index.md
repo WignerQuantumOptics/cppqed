@@ -196,7 +196,7 @@ State files are uncompressed binary archives (bzip2 compression was removed in M
 
 #### 3.4.2 HPC/HTC Production Workflow
 
-A typical production run: compile once, submit a job array where each job varies `--o jobN.out` and some physical parameters. Each job streams data to its own file and writes its state to `jobN.out.state`: when the run ends, and with `--sdf N` also at every Nth output. A run that ended normally is continued by resubmitting it with a larger `--T`. **A job killed mid-run is not safe to resubmit yet:** with the default `--sdf 0` its `.state` file is still empty, and the resubmitted run silently restarts from t = 0 and appends to the old output ([#43](https://github.com/WignerQuantumOptics/cppqed/issues/43)); with `--sdf N` the output file is ahead of the last checkpoint. Once autostopping is restored (§7.1), it will terminate the job cleanly at steady state without a wall-time kill. For QJMC parameter studies, each job runs with `nTraj=0` (single trajectory); post-processing averages results across jobs.
+A typical production run: compile once, submit a job array where each job varies `--o jobN.out` and some physical parameters. Each job streams data to its own file and writes its state to `jobN.out.state`: when the run ends, and with `--sdf N` also at every Nth output. A run that ended normally is continued by resubmitting it with a larger `--T`. A job killed mid-run can be resubmitted as it is when it saved its state on the way (`--sdf N`): the output is usually ahead of the last saved state, so the run cuts it back to the line of that state (found by its time and timestep, hence with the same `--precision`) and computes the rest again, which gives the data lines of an uninterrupted run. With the default `--sdf 0` a killed job leaves no state, and the resubmitted run stops with an error instead of starting again from t = 0 and appending: remove the output to start over. It stops likewise when the state doesn't belong to the output. A new run starts a new `.state` file. Once autostopping is restored (§7.1), it will terminate the job cleanly at steady state without a wall-time kill. For QJMC parameter studies, each job runs with `nTraj=0` (single trajectory); post-processing averages results across jobs.
 
 The introduction written by `streamSwitch[0]` records the full command line and all system parameters — every output file is fully self-documenting for reproducibility.
 
@@ -353,7 +353,7 @@ The correct choice is **`pcg64`** (Permuted Congruential Generator), which suppo
 - Bisects to find the exact jump time via `bisect_` struct (bracketing interval `[t0,t1]` with norms `[n0,n1]`)
 - More accurate — jump time is exact to within `normTol`
 
-**`Algorithm::stepwise`** (Comp. Phys. Comm. 238:88 2019):
+**`Algorithm::stepwise`** (Comp. Phys. Comm. 238:88 2019) — v2's algorithm, **not ported to v3** (decided 2026-12): its code doesn't compile and is to be removed ([#58](https://github.com/WignerQuantumOptics/cppqed/issues/58)). What it did:
 - Evolves by one ODE step and renormalizes. As written it applies the same `ha` as the integrating algorithm, i.e. the non-Hermitian $H_\text{eff}$; which part of $H_\text{eff}$ and of the propagator it has to use is an open question ([#58](https://github.com/WignerQuantumOptics/cppqed/issues/58))
 - Computes rates explicitly, samples jump probabilistically as `sampleRandom()/getDtDid() < totalRate`
 - Adjusts timestep so `dp = totalRate * dtTry ≈ dpLimit`
@@ -540,10 +540,13 @@ nOp(cutoff)    // number: aDagOp * aOp  — composition via operator*
 Hamiltonian ($H_\text{eff}/i$, complex frequency $z = \kappa(2n_\text{th}+1) - i\delta$):
 ```cpp
 ham -= z * nOp(cutoff);                     // detuning + decay (complex frequency)
+ham -= (kappa*nTh) * (a*aDag - aDag*a);     // the rest of ½ΣJ†J at finite temperature
 ham += (omegaKerr/1.i) * (aDag*aDag*a*a);  // Kerr nonlinearity a†a†aa
 ham += twoITimesImagPartOf(eta*aDag);        // coherent drive H = i(η a† − η* a), so H/i = η a† − η* a
 ```
 The Kerr term `aDag*aDag*a*a` is four chained compositions — impossible with `Tridiagonal`, trivial with `MultiDiagonal`.
+
+The anti-Hermitian part has to be the full $\tfrac12\sum_k J_k^\dagger J_k = \kappa(n_\text{th}+1)\,a^\dagger a + \kappa n_\text{th}\,aa^\dagger$, because the integrating QJMC algorithm relies on $d\lVert\psi\rVert^2/dt = -\sum_k\lVert J_k\psi\rVert^2$. The number operator with $z$ holds the part proportional to $n$; the rest is $\kappa n_\text{th}(aa^\dagger - a^\dagger a)$, which for the truncated operators is $\kappa n_\text{th}$ on every level except the last (the truncated $a^\dagger$ cannot raise it, and the gain rate doesn't count it either).
 
 Lindblads: `photonLoss(kappa, nTh)`, `photonGain(kappa, nTh)` — each bundles jump, rate, and superoperator.
 
@@ -561,8 +564,9 @@ Hamiltonian as composed lambdas:
 ```cpp
 diagonalH(z)      // dpsidt(1) -= z*psi(1)
 offDiagonalH(eta) // off-diagonal drive: H = i(η σ+ − η* σ-)
-fullH(z, eta)     // composition by lambda capture
+fullH(z, eta, gamma_p) // composition by lambda capture, plus the part of the decay proportional to the identity
 ```
+Here $\tfrac12\sum_k J_k^\dagger J_k = \gamma_-|1\rangle\langle1| + \gamma_+|0\rangle\langle0|$: `diagonalH` holds $z = \gamma_- - \gamma_+ - i\delta$ on level 1, and `gamma_p` adds $\gamma_+$ on both levels.
 
 Lindblads: `loss(gamma_m)`, `gain(gamma_p)`, dephasing (commented out).
 
@@ -763,17 +767,14 @@ int main(int argc, const char* argv[])
 The complete list is the [issue tracker](https://github.com/WignerQuantumOptics/cppqed/issues), where every bug carries a severity label. The ones that change results or runs today:
 
 - **`Master.h` does not compile** — it uses the API removed in 2024 ([#26](https://github.com/WignerQuantumOptics/cppqed/issues/26)); see §4.4.2.
-- **A thermal mode started from vacuum never jumps** — $H_\text{eff}$ lacks the identity term of $\tfrac12\sum_k J_k^\dagger J_k$ ([#32](https://github.com/WignerQuantumOptics/cppqed/issues/32)). With the defaults ($n_\text{th} = 0$, no qubit gain) nothing is affected.
-- **The qubit's gain channel is built with the loss rate** ([#33](https://github.com/WignerQuantumOptics/cppqed/issues/33)).
 - **The ODE tolerances are swapped** — `--epsRel` and `--epsAbs` act on each other's tolerance ([#31](https://github.com/WignerQuantumOptics/cppqed/issues/31)).
-- **Run control**: a job killed mid-run restarts from t = 0 when resubmitted ([#43](https://github.com/WignerQuantumOptics/cppqed/issues/43)); unknown command-line options only produce a warning ([#44](https://github.com/WignerQuantumOptics/cppqed/issues/44)); the default `--dc 10` overrides `--Dt` and `--NDt` ([#45](https://github.com/WignerQuantumOptics/cppqed/issues/45)).
+- **Run control**: unknown command-line options only produce a warning ([#44](https://github.com/WignerQuantumOptics/cppqed/issues/44)); the default `--dc 10` overrides `--Dt` and `--NDt` ([#45](https://github.com/WignerQuantumOptics/cppqed/issues/45)).
 - **`AutostopHandlerGeneric`** in `Trajectory.h`: uses `std::ranges::fill`, arithmetic, and `abs()` directly on `TDP` — assumes `TDP` is a homogeneous numeric range like `std::valarray<dcomp>`. Broken when `TDP` is a Hana tuple of labelled `slv_ns::_` values (the current representation). This is a half-finished update: the TDP type was upgraded from `std::valarray` to a labelled Hana tuple, but `AutostopHandlerGeneric` was not updated to match. Workaround: pass `observerNoOp` explicitly to `run()`. Fix: either make `AutostopHandlerGeneric` work with Hana tuples via `hana::for_each`, or flatten TDP to `std::valarray<double>` before passing to it.
 - **`quantumtrajectory::run` default observer**: the default argument `AH&& observer = trajectory::observerNoOp` is dead code — C++ template deduction does not consider default arguments, so `AH` cannot be deduced and the caller must always pass the observer explicitly. The default should be removed to avoid confusion.
 
 ### 7.2 High Priority: Unimplemented
 
 - **`UnaryDiagonalPropagator` operator bodies** — declared in `ExactPropagator.h` but not implemented. Blocks exact propagation for `Qbit` (`propagator()` defined, but not yet used by `make()`), `Mode` (needs `propagator()` reinstated), and the future Particle subsystem (the primary numerical motivation for MDoF in the framework). Significant numerical advantage: removes fast oscillations from the ODE, allowing much larger timesteps. For Particle with `fin=6`, the kinetic frequencies span a factor of $k_\text{max}^2 = 1024$ — without exact propagation the ODE timestep is constrained accordingly.
-- **QJMC stepwise algorithm** — stale references to `q.ex` and `q.qsd` from earlier refactor, currently broken.
 - **`makeEnsemble`** in `QuantumJumpMonteCarlo.h` — commented out, ensemble runs currently disabled.
 
 ### 7.3 Other Unimplemented / Stub
@@ -808,10 +809,10 @@ A clean, comprehensive test suite is a prerequisite for both confident developme
 
 - **cppqed-multidiagonal** has its own Catch2 v3 suite: the arrays, the complex helpers, and the operator algebra against dense matrices. Its CI runs it in Debug and Release on GCC and Clang, with sanitizers and with a downstream consumer project.
 - **C++QED** (`tests/`, run by `ctest` and by CI):
-  - `tests/unit/` (target `cppqedTests`, Catch2 v3): the Mode, Qbit and Spin operators against dense matrices; the slice order, and slicing, broadcasting and `partialTrace` of views with an offset of their own; the framework headers compiled into two translation units, which catches non-inline definitions.
-  - `tests/regression/`: `jc_qjmc` against a stored reference trajectory.
+  - `tests/unit/` (target `cppqedTests`, Catch2 v3): the Mode, Qbit and Spin operators against dense matrices; the non-Hermitian Hamiltonians of Mode and Qbit against their jump operators, and thermal equilibrium of both along a trajectory; the slice order, and slicing, broadcasting and `partialTrace` of views with an offset of their own; the framework headers compiled into two translation units, which catches non-inline definitions.
+  - `tests/regression/`: `jc_qjmc` against a stored reference trajectory; and its continuation from the state file (a killed job resubmitted, and the cases in which a run must refuse to continue).
 
-Still missing are the physics layer and the continuation tests (§7.6.4). The rest of this section is the plan, with v2's suite as the model.
+Still missing is most of the physics layer (§7.6.4). The rest of this section is the plan, with v2's suite as the model.
 
 #### 7.6.2 v2 Test Suite Architecture
 
@@ -917,8 +918,8 @@ The main framework paper, citing Paper 1 for the `MultiDiagonal` component.
 1. **Motivation** — v2 achieved compile-time performance for large Hilbert spaces but OO/TMP complexity made it hard to use and extend; C++QED targets a fundamentally different use case from Python/QuTiP — production HPC/HTC batch execution, not interactive prototyping (see section 1.1)
 2. **Core contribution** — C++20 concepts + ranges + Hana enables a functional rewrite that preserves the compile-time performance advantage while being far more readable and composable
 3. **Key design ideas:** `retainedAxes` as NTTPs and the slice machinery; `LDO` laziness and TAG dispatch; reuse of state-vector operations for density matrix evolution via $H/i$ convention; lazy ensemble averaging chain; unified parameter/JSON machinery; continuous interaction-picture reset as a numerically critical method; first-class MDoF support with exact kinetic propagation; `run()` capabilities (checkpointing, autostopping, adaptive output density); parallel-safe PRNG (`pcg64` with independent stream parameters)
-4. **Benchmarks** — performance comparisons against QuTiP for large Hilbert spaces
-5. **Examples** — Mode, Qbit, Jaynes-Cummings, Particle-in-cavity demonstrating the user-facing API
+4. **Benchmarks** — against QuTiP, QuantumOptics.jl and Qiskit Dynamics, with the dimension of the Hilbert space
+5. **Examples** — the photon-blockade breakdown of the driven Jaynes–Cummings model in detail; a cavity with moving atoms; a multilevel ion with harmonic motion in a trap, coupled to a cavity
 
 **Prerequisites before submission** (the path to them is laid out in [`dev/paper/roadmap.md`](https://github.com/WignerQuantumOptics/cppqed/blob/v3/dev/dev/paper/roadmap.md); tracked in milestone M7 and epic [#97](https://github.com/WignerQuantumOptics/cppqed/issues/97)):
 - Paper 1 published (or at least submitted)
@@ -1138,7 +1139,7 @@ In a typical Jaynes-Cummings simulation, the qubit's `Broadcaster<2,0>` preserve
 
 This is a non-trivial refactor touching `MultiArray.h`, `SliceIterator.h`, `StateVector`, `DensityOperator`, `LDO`, `Broadcaster`, and all SubSystem `make()` / `init()` functions. It should not be attempted until:
 
-1. The open correctness gaps are closed (§7.1 bugs, §7.2 `UnaryDiagonalPropagator`, QJMC stepwise, autostop fix)
+1. The open correctness gaps are closed (§7.1 bugs, §7.2 `UnaryDiagonalPropagator`, autostop fix)
 2. The test suite is in place (§7.6)
 
 (The `MultiDiagonal` signed-offset refactor, once a third precondition, is done.)
