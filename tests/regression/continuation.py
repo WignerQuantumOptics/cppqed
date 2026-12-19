@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Copyright András Vukics 2026. Distributed under the Boost Software License, Version 1.0. (See accompanying file LICENSE.txt)
-"""Continuation of a run from its state file (#43, #47, #48).
+"""Continuation of a run from its state file (#43, #47, #48, #95, #96).
 
 usage: continuation.py EXECUTABLE
 
@@ -14,6 +14,8 @@ A run continues an earlier one when its trajectory file exists. The scenarios:
 - stale_state:   a new run must not keep the state records an earlier run left under the same name.
 - ndt:           in NDt mode the intervals count from the start of the trajectory: a run resubmitted with the same
                  arguments, finished or killed, ends at the same time.
+- stopped:       a run stopped at a time T and continued gives, bit for bit, the data lines and the final log of a run
+                 that was never stopped; and a run doesn't end in a step of rounding size.
 
 A kill is emulated by cutting the files of a finished run, so the test is deterministic.
 """
@@ -99,6 +101,7 @@ def killed(executable):
     got = data_lines('k')
     check(got == reference, 'the resubmitted run differs from the uninterrupted one:\n' + '\n'.join(
         f'  got {g}\n  ref {r}' for g, r in zip(got, reference) if g != r) + f'\n  {len(got)} lines, reference {len(reference)}')
+    check(outro('k') == outro('ref'), f"the final logs differ:\n  got {outro('k')}\n  ref {outro('ref')}")
     check(b'# Continuing from time 1 up to time 2 (the output had reached time 1.4' in read('k'), 'no note on what was computed again')
     recs = records('k.state')
     check(len(recs) == 11 and recs[-1][1] == os.path.getsize('k.state'), f'{len(recs)} complete states after the continuation, 11 expected')
@@ -123,7 +126,7 @@ def foreign_state(executable):
 
 
 def stale_state(executable):
-    Dt = 0.25  # sums exactly: with 0.1 a run to T = 1 ends in a step of 1e-16 and a second line at t = 1 (#96)
+    Dt = 0.25
     check(run(executable, 'c', 1, Dt=Dt).returncode == 0, 'the first run failed')
     os.remove('c')  # the output is removed to start again, the state file is forgotten
     check(run(executable, 'c', 0.5, Dt=Dt).returncode == 0, 'the new run failed')
@@ -157,10 +160,31 @@ def ndt(executable):
     check(data_lines('k') == reference, f"the resubmitted run ends at {times('k')[-1]} with {len(data_lines('k'))} lines; the uninterrupted one at 2 with 9")
 
 
+def outro(name):
+    """The last OUTRO line: the log of the jumps and the counters of the ODE engine."""
+    return [l for l in read(name).decode().splitlines() if l.startswith('# OUTRO: ')][-1]
+
+
+def stopped(executable):
+    digits = ['--precision', '17']  # every double in full
+    check(run(executable, 'ref', 4, *digits).returncode == 0, 'the uninterrupted run failed')
+    check(run(executable, 's', 2, *digits).returncode == 0 and run(executable, 's', 4, *digits).returncode == 0, 'the stopped run or its continuation failed')
+
+    got, reference = data_lines('s'), data_lines('ref')
+    check(got == reference, 'the continued run differs from the uninterrupted one:\n' + '\n'.join(
+        f'  got {g}\n  ref {r}' for g, r in list(zip(got, reference))[:60] if g != r)[:1500] + f'\n  {len(got)} lines, reference {len(reference)}')
+    check(outro('s') == outro('ref'), f"the final logs differ:\n  got {outro('s')}\n  ref {outro('ref')}")
+    check(len(reference) == 41, f'{len(reference)} data lines up to T = 4 with Dt = 0.1, expected 41')
+
+    # ten times 0.1 added up fall short of 1: there used to be a step of 1e-16 at the end, and a second line at t = 1
+    check(run(executable, 'one', 1).returncode == 0, 'the run to T = 1 failed')
+    check(times('one') == [k / 10 for k in range(11)], f"times {times('one')} with Dt = 0.1 up to T = 1")
+
+
 def main():
     executable = os.path.abspath(sys.argv[1])
     failed = 0
-    for scenario in (killed, no_state, foreign_state, stale_state, ndt):
+    for scenario in (killed, no_state, foreign_state, stale_state, ndt, stopped):
         with tempfile.TemporaryDirectory() as directory:
             os.chdir(directory)
             try:

@@ -164,6 +164,19 @@ TEST_CASE("QJMC: a step that ends in a jump returns the log of the jump, also wh
 }
 
 
+TEST_CASE("run(): in Dt mode the trajectory is streamed at the multiples of Dt, with no last step of rounding size — #96", "[qjmc][trajectory]")
+{
+  const auto [cutoff,ha,li,ev,descr]=mode::make(10,0.,0.,0.,1.,.5,json::object{});
+  const auto stream{sample(ha,li,ev,mode::fock(0,cutoff),1.,.1)}; // ten times 0.1 added up fall short of 1
+
+  REQUIRE(stream.size()==11);
+  size_t k=0, offGrid=0, tinySteps=0;
+  for (const auto& [t,dtDid,tdp] : stream) {offGrid+=(t!=k*.1); tinySteps+=(k && dtDid<1e-10); ++k;}
+  CHECK(offGrid==0);
+  CHECK(tinySteps==0);
+}
+
+
 TEST_CASE("Mode: started from vacuum, a thermal mode reaches ⟨n⟩ = n_th along a trajectory — #32", "[mode][qjmc][physics]")
 {
   const double kappa=1., nTh=1.;

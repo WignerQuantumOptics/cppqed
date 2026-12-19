@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <optional>
 #include <queue>
 #include <ranges>
@@ -80,6 +81,21 @@ LogTree advanceTo(uniform_step auto& traj, double t) { return advance(traj,t-get
 /// Bit 0: stream the intro, 1: stream the outro, 2: stream the log underway, 3: serialize the first state
 /** As a string of four digits, as `--streamSwitch` takes it, bit 0 is the rightmost one (#46). */
 using StreamSwitch = std::bitset<4>;
+
+
+/// Whether `t` is a multiple of `Dt`, within rounding
+inline bool onGrid(double t, double Dt)
+{
+  const double x=t/Dt;
+  return std::abs(x-std::round(x)) <= 1e-9+4*std::numeric_limits<double>::epsilon()*std::abs(x);
+}
+
+/// The index k of the last multiple k·Dt that is not after `t`; a time within rounding of a multiple counts as that multiple
+inline long gridIndex(double t, double Dt)
+{
+  const double x=t/Dt;
+  return long( onGrid(t,Dt) ? std::round(x) : std::floor(x) );
+}
 
 
 /// Parameters of run() control
@@ -486,10 +502,20 @@ run(TRAJ&& traj, ///< the trajectory to run
       return false;
     }();
 
-  // NDt mode: of the `length` intervals of the whole trajectory, those that an earlier run hasn’t done yet (#47)
-  const long intervalsLeft = RLT==RunLengthType::T_MODE ? 0 : std::max(0l, long(length)-lround((getTime(traj)-timeOfStart)/streamFreq));
-
-  const double timeToReach = (RLT==RunLengthType::T_MODE ? length : getTime(traj)+intervalsLeft*streamFreq);
+  // In Dt mode the trajectory is streamed at the multiples of Dt, each calculated as k·Dt. Adding Dt up instead, as it
+  // used to be, collects rounding errors, so that a run stopped at a time T and continued went on from T exactly, on a
+  // grid a few units in the last place off that of a run never stopped; and ten times 0.1 fell short of 1, which
+  // gave a last step of 1e-16 and a second line at the same time (#96).
+  // The run ends at T, or at the multiple of Dt that T is within rounding. In NDt mode it ends `length` intervals
+  // after the start of the trajectory, of which an earlier run may have done some (#47).
+  const double timeToReach = [&] () -> double {
+    if constexpr (SFT==StreamFreqType::DC_MODE) return length;
+    else if constexpr (RLT==RunLengthType::T_MODE) return onGrid(length,streamFreq) ? gridIndex(length,streamFreq)*streamFreq : length;
+    else {
+      const long now=gridIndex(getTime(traj),streamFreq), intervalsLeft=std::max(0l, long(length)-(now-gridIndex(timeOfStart,streamFreq)));
+      return (now+intervalsLeft)*streamFreq;
+    }
+  }();
   
   if (timeToReach && timeToReach<=getTime(traj)) return res;
 
@@ -544,15 +570,19 @@ run(TRAJ&& traj, ///< the trajectory to run
 
   try {
 
-    for (long count=0, stateCount=0; (RLT==RunLengthType::T_MODE ? getTime(traj)<length : count<=intervalsLeft); ++count) {
+    for (long count=0, stateCount=0; getTime(traj)<timeToReach; ++count) {
 
       if (count) {
         // advance trajectory
         LogTree lt;
         if constexpr (SFT==StreamFreqType::DC_MODE) {lt=step(traj,length-getTime(traj));}
         else {
-          if constexpr (RLT==RunLengthType::T_MODE) lt=advance(traj,std::min(streamFreq,length-getTime(traj)));
-          else lt=advance(traj,streamFreq);
+          // to the next multiple of Dt, or to the end of the run if that comes first (#96)
+          const double target=std::min((gridIndex(getTime(traj),streamFreq)+1)*streamFreq,timeToReach);
+          lt=advance(traj,target-getTime(traj));
+          // The difference is exact unless the trajectory starts off the grid, far below the target; then the sum
+          // can miss the target by a unit in the last place, and one more step of that size gets there
+          while (getTime(traj)!=target) advance(traj,target-getTime(traj));
         }
         if (streamSwitch[2] && size(lt)) logStream<<lt<<endl;
         stateSaved=tdpStreamed=false;
