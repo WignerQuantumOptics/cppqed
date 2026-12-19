@@ -33,6 +33,9 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME jc_qjmc_regression
            COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/regression/compareTrajectory.py
                    $<TARGET_FILE:jc_qjmc> ${CMAKE_CURRENT_SOURCE_DIR}/regression/jc_qjmc.ref)
+  # Continuation from the state file: a killed job resubmitted, and the cases in which a run must refuse to continue (#43, #48)
+  add_test(NAME jc_qjmc_continuation
+           COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/regression/continuation.py $<TARGET_FILE:jc_qjmc>)
 else()
   message(WARNING "Python 3 not found: regression tests disabled")
 endif()

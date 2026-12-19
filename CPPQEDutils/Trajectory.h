@@ -7,7 +7,10 @@
 #include "TemporalDataPoint.h"
 #include "Version.h"
 
+#include <cstdint>
+#include <filesystem>
 #include <fstream>
+#include <optional>
 #include <queue>
 #include <ranges>
 #include <stdexcept>
@@ -284,19 +287,40 @@ struct WriteState
 };
 
 
+/// What readStateFile() found in a state file
+struct StateFileContent
+{
+  size_t records; ///< the number of complete state records
+  std::uintmax_t end, ///< where the last complete record ends
+                 size; ///< the size of the file: larger than `end` if a record was cut short
+};
+
+
+/// Reads the records of a state file one after the other, leaving the trajectory in the state of the last complete one
+/**
+ * A record is its length as text, followed by that many bytes of a binary archive. A last record that was cut short
+ * (by a job killed while writing it) is not deserialized: the trajectory stays in the state of the record before it (#48).
+ */
 template<archiving<iarchive> Trajectory>
-void readViaSStream(Trajectory& traj, std::shared_ptr<std::istream> ifs)
+StateFileContent readStateFile(Trajectory& traj, const std::string& fileName)
 {
   using namespace std;
-  istringstream iss(ios_base::binary);
-  {
-    string buffer;
-    streamsize n; *ifs>>n; buffer.resize(n);
-    ifs->read(&buffer[0],n);
-    iss.str(buffer);
+  const auto ifs{openStateFileReading(fileName)};
+
+  StateFileContent res{0,0,0};
+  ifs->seekg(0,ios_base::end); res.size=ifs->tellg(); ifs->seekg(0);
+
+  for (streamsize n; (*ifs>>n) && n>0; ) {
+    if (const auto pos=ifs->tellg(); pos<0 || uintmax_t(n)>res.size-uintmax_t(pos)) break; // the record is cut short
+    string buffer(n,'\0');
+    if (ifs->read(buffer.data(),n).gcount()!=n) break;
+    istringstream iss(buffer,ios_base::binary);
+    iarchive stateArchive(iss);
+    ReadState<Trajectory>::_(traj,stateArchive);
+    ++res.records; res.end=ifs->tellg();
   }
-  iarchive stateArchive(iss);
-  ReadState<Trajectory>::_(traj,stateArchive);
+
+  return res;
 }
 
 
@@ -312,9 +336,23 @@ void writeViaSStream(Trajectory& traj, // cannot be const, because traj.stateIO 
     {
       const string& buffer=oss.str();
       *ofs<<buffer.size(); ofs->write(&buffer[0],buffer.size());
+      ofs->flush(); // a checkpoint that stays in the buffer is lost with the job (#48)
     }
   }
 }
+
+
+/// Makes the trajectory output of an earlier run end where the state restored from its state file stands (#43)
+/**
+ * The output is flushed line by line, the state only when it is saved, so the output of a killed job is usually ahead
+ * of the last saved state. The data line that belongs to the restored state is found by its first two columns, `time`
+ * and `dtDid` as streamed with `precision`. Whatever follows that line is cut off: the continued run computes it again.
+ *
+ * \return the time in the last data line, as it stands in the file, if lines were cut off
+ * \throw std::runtime_error if no data line belongs to the state, or more than one does:
+ * continuing would then repeat or skip a part of the trajectory
+ */
+std::optional<std::string> alignTrajectoryFileWithState(const std::string& trajectoryFileName, double time, double dtDid, int precision);
 
 
 // template <typename T, typename TRAJ>
@@ -383,25 +421,35 @@ run(TRAJ&& traj, ///< the trajectory to run
   ////////////////////////////////////////////////
 
   const string stateFileName{trajectoryFileName+".state"};
-  
+
+  optional<string> outputReached; // set if the output of the earlier run was ahead of its last saved state
+
+  // A run continues an earlier one if its trajectory file exists and is not empty. It then needs the state the earlier
+  // run saved, and the output has to end where that state stands: otherwise the run would silently start again from
+  // the initial condition, or repeat a part of the trajectory (#43).
   const bool
     streamToFile=(trajectoryFileName!=""),
     continuing= [&] {
       if (trajectoryFileName!="") {
-        ifstream trajectoryFile{trajectoryFileName.c_str()};
-        if (trajectoryFile.is_open() && (trajectoryFile.peek(), !trajectoryFile.eof()) ) {
-          auto stateFile{openStateFileReading(stateFileName)};
-          while ( (stateFile->peek(), !stateFile->eof()) ) readViaSStream(traj,stateFile);
+        const bool outputExists = [&] {
+          ifstream trajectoryFile{trajectoryFileName.c_str()};
+          return trajectoryFile.is_open() && (trajectoryFile.peek(), !trajectoryFile.eof());
+        }();
+        if (outputExists) {
+          const auto content{readStateFile(traj,stateFileName)};
+          if (!content.records) throw runtime_error("Cannot continue "+trajectoryFileName+": it holds output, but "+stateFileName
+            +" holds no complete state to continue from (a run with --sdf 0 saves its state only at its end, so it leaves none when it is killed)."
+            +" Remove "+trajectoryFileName+" to start again from the initial condition.");
+          outputReached=alignTrajectoryFileWithState(trajectoryFileName,getTime(traj),getDtDid(traj),precision);
+          if (content.end<content.size) filesystem::resize_file(stateFileName,content.end); // a record cut short: new ones must not follow it
           return true;
         }
       }
-      if (initialFileName!="") {
-        auto initialFile{openStateFileReading(initialFileName)};
-        while ( (initialFile->peek(), !initialFile->eof()) ) readViaSStream(traj,initialFile);
-      }
+      if (initialFileName!="" && !readStateFile(traj,initialFileName).records)
+        throw runtime_error("No complete state in the initial file "+initialFileName);
       return false;
     }();
-    
+
   const double timeToReach = (RLT==RunLengthType::T_MODE ? length : getTime(traj)+length*streamFreq);
   
   if (timeToReach && timeToReach<=getTime(traj)) return res;
@@ -434,8 +482,11 @@ run(TRAJ&& traj, ///< the trajectory to run
         <<endl<<endl<<"Run Trajectory up to time "<<timeToReach
         <<" -- Stream period: "<<streamFreq<< (SFT==StreamFreqType::DT_MODE ? "" : " timestep") <<endl<<endl;
     }
-    else
-      logStream<<"Continuing from time "<<getTime(traj)<<" up to time "<<timeToReach<<endl;
+    else {
+      logStream<<"Continuing from time "<<getTime(traj)<<" up to time "<<timeToReach;
+      if (outputReached) logStream<<" (the output had reached time "<<*outputReached<<": what followed the last saved state is computed again)";
+      logStream<<endl;
+    }
   }
 
   if (!timeToReach) {streamWrapper(os); return res;}
@@ -444,7 +495,9 @@ run(TRAJ&& traj, ///< the trajectory to run
   // Mid section: the actual run
   //////////////////////////////
 
-  const std::shared_ptr<ostream> ofs = !streamToFile ? std::make_shared<ofstream>() : openStateFileWriting(stateFileName);
+  // A new run starts a new state file: records left by an earlier run with the same output name must not be continued from (#43)
+  const std::shared_ptr<ostream> ofs = !streamToFile ? std::make_shared<ofstream>()
+                                                     : openStateFileWriting(stateFileName, continuing ? ios_base::app : ios_base::trunc);
 
   bool
     stateSaved=false,  // signifies whether the state has already been saved for the actual time instant of the trajectory

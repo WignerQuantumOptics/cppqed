@@ -1,0 +1,152 @@
+#!/usr/bin/env python3
+# Copyright András Vukics 2026. Distributed under the Boost Software License, Version 1.0. (See accompanying file LICENSE.txt)
+"""Continuation of a run from its state file (#43, #48).
+
+usage: continuation.py EXECUTABLE
+
+A run continues an earlier one when its trajectory file exists. The scenarios:
+
+- killed:        a job killed between two checkpoints leaves an output that is ahead of the last saved state, and a
+                 state record cut short. Resubmitted, it has to give the data lines of an uninterrupted run.
+- no_state:      output without a saved state (a job killed with --sdf 0): the run must stop with an error instead
+                 of starting again from t = 0 and appending.
+- foreign_state: a state that doesn't belong to the output: the same.
+- stale_state:   a new run must not keep the state records an earlier run left under the same name.
+
+A kill is emulated by cutting the files of a finished run, so the test is deterministic.
+"""
+import os
+import resource
+import shutil
+import subprocess
+import sys
+import tempfile
+
+SYSTEM = '--etam 2 --kappam 1 --deltam 0 --deltaq 0 --g 1 --gamma_mq 1 --cutoffm 20 --dc 0'.split()
+
+
+def run(executable, name, T, *more, Dt=0.1):
+    """Runs up to time T with the output NAME, in the current directory."""
+    no_core = lambda: resource.setrlimit(resource.RLIMIT_CORE, (0, 0))  # a refused run ends in abort()
+    return subprocess.run([executable, *SYSTEM, '--Dt', str(Dt), '--T', str(T), '--o', name, *more],
+                          capture_output=True, text=True, preexec_fn=no_core)
+
+
+def read(name):
+    with open(name, 'rb') as f:
+        return f.read()
+
+
+def write(name, content):
+    with open(name, 'wb') as f:
+        f.write(content)
+
+
+def data_lines(name):
+    return [l for l in read(name).decode().splitlines() if l.strip() and not l.startswith('#')]
+
+
+def times(name):
+    return [float(l.split()[0]) for l in data_lines(name)]
+
+
+def records(name):
+    """The complete records of a state file, as (start, end) byte positions: a length as text, then that many bytes."""
+    content, res, pos = read(name), [], 0
+    while pos < len(content):
+        digits = 0
+        while pos + digits < len(content) and chr(content[pos + digits]).isdigit():
+            digits += 1
+        if not digits:
+            break
+        end = pos + digits + int(content[pos:pos + digits])
+        if end > len(content):
+            break
+        res.append((pos, end))
+        pos = end
+    return res
+
+
+def check(condition, message):
+    if not condition:
+        raise AssertionError(message)
+
+
+def killed(executable):
+    T, sdf = 2, ['--sdf', '2']
+    check(run(executable, 'ref', T, *sdf).returncode == 0, 'the uninterrupted run failed')
+    reference = data_lines('ref')
+    check(len(reference) == 21 and len(records('ref.state')) == 11, 'unexpected reference: 21 data lines and 11 states expected')
+
+    # the job dies while it writes the line of t = 1.4; its last complete checkpoint is the sixth, at t = 1,
+    # and the seventh (t = 1.2) is cut short, as a write buffer flushed in the middle of a record leaves it
+    shutil.copy('ref', 'k')
+    shutil.copy('ref.state', 'k.state')
+    recs = records('k.state')
+    write('k.state', read('k.state')[:(recs[6][0] + recs[6][1]) // 2])
+    output = read('k')
+    line14 = output.index(b'\n1.4 ') + 1
+    write('k', output[:line14 + 9])
+    check(times('k')[-2:] == [1.3, 1.4] and not read('k').endswith(b'\n'), 'the kill was not emulated as intended')
+
+    result = run(executable, 'k', T, *sdf)
+    check(result.returncode == 0, f'the resubmitted run failed:\n{result.stderr}')
+    got = data_lines('k')
+    check(got == reference, 'the resubmitted run differs from the uninterrupted one:\n' + '\n'.join(
+        f'  got {g}\n  ref {r}' for g, r in zip(got, reference) if g != r) + f'\n  {len(got)} lines, reference {len(reference)}')
+    check(b'# Continuing from time 1 up to time 2 (the output had reached time 1.4' in read('k'), 'no note on what was computed again')
+    recs = records('k.state')
+    check(len(recs) == 11 and recs[-1][1] == os.path.getsize('k.state'), f'{len(recs)} complete states after the continuation, 11 expected')
+
+
+def no_state(executable):
+    check(run(executable, 'a', 1).returncode == 0, 'the first run failed')
+    write('a.state', b'')
+    before = read('a')
+    result = run(executable, 'a', 2)
+    check(result.returncode != 0, 'a run without a state to continue from must fail')
+    check('no complete state' in result.stderr, f'unexpected message:\n{result.stderr}')
+    check(read('a') == before, 'the refused run changed the output')
+
+
+def foreign_state(executable):
+    check(run(executable, 'd', 1).returncode == 0 and run(executable, 'e', 0.73).returncode == 0, 'the first runs failed')
+    shutil.copy('e.state', 'd.state')
+    before = read('d')
+    result = run(executable, 'd', 2)
+    check(result.returncode != 0, 'a run whose state is not at a time of its output must fail')
+    check('no data line at that time' in result.stderr, f'unexpected message:\n{result.stderr}')
+    check(read('d') == before, 'the refused run changed the output')
+
+
+def stale_state(executable):
+    Dt = 0.25  # sums exactly: with 0.1 a run to T = 1 ends in a step of 1e-16 and a second line at t = 1 (#96)
+    check(run(executable, 'c', 1, Dt=Dt).returncode == 0, 'the first run failed')
+    os.remove('c')  # the output is removed to start again, the state file is forgotten
+    check(run(executable, 'c', 0.5, Dt=Dt).returncode == 0, 'the new run failed')
+    check(len(records('c.state')) == 1, f"{len(records('c.state'))} states after a new run to its end, 1 expected")
+    result = run(executable, 'c', 1, Dt=Dt)
+    check(result.returncode == 0, f'the continuation failed:\n{result.stderr}')
+    check(times('c') == [0, 0.25, 0.5, 0.75, 1], f"times {times('c')}, expected 0, 0.25, 0.5, 0.75, 1")
+    check(len(records('c.state')) == 2, f"{len(records('c.state'))} states after the continuation, 2 expected")
+
+
+def main():
+    executable = os.path.abspath(sys.argv[1])
+    failed = 0
+    for scenario in (killed, no_state, foreign_state, stale_state):
+        with tempfile.TemporaryDirectory() as directory:
+            os.chdir(directory)
+            try:
+                scenario(executable)
+                print(f'{scenario.__name__}: passed')
+            except AssertionError as e:
+                failed += 1
+                print(f'{scenario.__name__}: FAILED\n{e}', file=sys.stderr)
+            finally:
+                os.chdir('/')
+    return 1 if failed else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
