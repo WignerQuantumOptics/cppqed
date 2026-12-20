@@ -122,7 +122,7 @@ namespace boost { namespace serialization {
 
 template<typename Ar>
 void load(Ar& ar, XoshiroCpp::Xoshiro256PlusPlus& xpp, unsigned) {
-  XoshiroCpp::Xoshiro256PlusPlus::state_type state;
+  XoshiroCpp::Xoshiro256PlusPlus::state_type state{};
   ar & state;
   xpp.deserialize(state);
 }

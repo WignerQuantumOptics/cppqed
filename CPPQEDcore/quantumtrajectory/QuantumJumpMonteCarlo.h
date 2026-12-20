@@ -3,6 +3,7 @@
 
 #include "QuantumTrajectory.h"
 
+#include "Liouvillian.h"
 #include "StochasticTrajectory.h"
 
 #include <cmath>
