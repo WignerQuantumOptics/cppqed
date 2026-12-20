@@ -56,7 +56,7 @@ CPPQEDelements/
   subsystems/     Mode, Qbit, Spin
   interactions/   JaynesCummings.h
 examples/         jc_qjmc.cc, the reference executable (CMake builds every *.cc here)
-tests/            regression/: jc_qjmc against a stored reference (CTest, Python 3)
+tests/            unit/ and physics/ (Catch2, one binary), regression/ (CTest, Python 3)
 ```
 
 The reference executable is `examples/jc_qjmc.cc`, target `jc_qjmc` (qubit on axis 0,
@@ -134,7 +134,10 @@ cmake --build build --target <executable>
     row index runs along a column), then applies `twoTimesRealPartOfSelf`
     (X + X†) to obtain the full Lindblad equation minus the recycling terms.
   - The recycling terms `J ρ J†` come from the superoperator loop.
-  - ρ is re-symmetrized and renormalized after each step.
+  - ρ is re-symmetrized and renormalized after each step. The re-symmetrization is essential, not cosmetic:
+    X + X† equals the Lindblad terms only for a Hermitian ρ, and under it the anti-Hermitian part that
+    rounding creates is not damped but grows exponentially. (Met in the dense reference of the physics
+    tests, 2026-12-20, where the same shortcut took ρ to 1e24 by t = 4.) Never remove or defer it.
 - **LDO abstracts over the state type.** Expectation values take a
   `lazy_density_operator`, so the same functional works for a pure state, a mixed state,
   and an ensemble average.
@@ -290,12 +293,20 @@ Later or under discussion, so **don't start these unasked**:
   commit message. `[!mayfail]` marks a test that documents an open issue, and goes when
   the fix lands.
 
-The framework-level suite is still thin. Test physics against analytic results:
-- Mode: coherent-state evolution, thermal state
-- Qbit: Rabi oscillations
-- Jaynes–Cummings: vacuum Rabi splitting
-- Master: trace and Hermiticity preservation
-- QJMC: ensemble convergence to Master
+- `tests/physics/` (in the same binary, tag `[physics]`; #52): physics against analytic results.
+  - A trajectory that is deterministic is compared with a closed formula, to 1e-7: a driven, damped mode
+    stays coherent; Rabi oscillations; the vacuum Rabi oscillation at 2|g|√(n+1).
+  - An ensemble of trajectories is compared with the master equation, to 5 standard errors: a strongly
+    driven, decaying qubit (the regime of the Mollow triplet), a mode going to thermal equilibrium, and
+    Jaynes–Cummings with drive, detunings and four jump operators.
+  - `Physics.h` has the tools: `sample` and `ensemble` run trajectories in memory, and `MasterEquation`
+    integrates the master equation with dense matrices built from the definitions (`lowering`, `kron`),
+    independently of the framework's operators, Hamiltonians and Broadcasters. A new subsystem or
+    interaction gets an ensemble test against it. When a statistical test is new, run it once with
+    several times the trajectories: a real discrepancy grows in units of the standard error.
+  - Still to come, with the phases they need: Master against the same reference, deterministically, and
+    its trace and Hermiticity (#29); cavity Raman with the multilevel system (#101); the two limits of an
+    atom moving in a cavity (#63).
 
 Operators are truncated, so compare against the truncated dense result, never against
 textbook commutators.

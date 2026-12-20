@@ -72,7 +72,7 @@ CPPQEDelements/
 examples/
   jc_qjmc.cc                    Jaynes-Cummings QJMC example executable
 
-tests/                          Unit tests (Catch2) and the jc_qjmc regression test
+tests/                          Unit tests and physics tests (Catch2), regression tests of jc_qjmc
 ```
 
 ---

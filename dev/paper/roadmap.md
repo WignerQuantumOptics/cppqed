@@ -9,6 +9,9 @@ is being finalized.
 - `#N` is a cppqed issue, `lib#N` a cppqed-multidiagonal issue.
 - Tracker: milestones M1–M6 as before, plus **M7 paper**; the paper's epic is #97.
 
+**Status, 2026-12-20:** Phase 0 is decided and Phase 1 is done. Phases 2 (the master equation) and 3 (the
+interaction picture) are next, in either order.
+
 There are no dates here. The order and the dependencies are fixed below; the pace is András's to set
 (the organization's *Target date* issue field can carry dates once he does).
 
@@ -118,7 +121,7 @@ closed.
 - **D9. The manuscript is on Overleaf.** András starts the project and clones it next to Paper 1's; it starts
   from Paper 1's set-up (SciPost class, zref-clever, minted).
 
-### Phase 1: Correct trajectories, robust runs (M1)
+### Phase 1: Correct trajectories, robust runs (M1) — done 2026-12-20
 
 1. ~~S1: #32 (H_eff misses the identity term), #43 (continuation restarts from t = 0).~~ Done 2026-12-19,
    together with #33, #40 and #48, which the two fixes needed.
@@ -128,19 +131,21 @@ closed.
    qubit's polarization is ⟨σ⟩, the conjugate of what it was, so the `jc_qjmc` reference was regenerated again.
    Bit-exact continuation followed (#95, #96): a run stopped and continued gives the data lines and the final
    log of a run never stopped.
-4. The physics tests grow with each fix (#52): Mode (coherent state, thermal state), Qbit (Rabi
-   oscillations), Jaynes–Cummings (vacuum Rabi splitting), the random streams. Of these, the thermal state
-   of Mode and of Qbit is in; the rest is what Phase 1 still owes.
+4. ~~The physics tests (#52): Mode (coherent state, thermal state), Qbit (Rabi oscillations), Jaynes–Cummings
+   (vacuum Rabi splitting), the random streams.~~ Done 2026-12-20, in `tests/physics/`: deterministic
+   trajectories against closed formulas, and ensembles against the master equation with dense matrices.
+   The latter is the reference that Master itself will be tested against in Phase 2.
 
-✔ No S1–S3 issue of M1 is open (holds since 2026-12-19). The physics tests of Mode, Qbit and Jaynes–Cummings
-pass in CI (open, #52). A run killed and resubmitted gives the same output as an uninterrupted one (holds).
+✔ No S1–S3 issue of M1 is open. The physics tests of Mode, Qbit and Jaynes–Cummings pass in CI. A run killed
+and resubmitted gives the same output as an uninterrupted one. All three hold.
 
 ### Phase 2: The master equation (M2)
 
 1. #26: port `Master.h` to the `(ha, li, ev[, ex])` interface of the trajectories.
 2. #27, #28: the two known defects.
-3. #29: the Bloch test (Master, trajectory ensemble, analytic steady state). It needs an ensemble average:
-   bring #59 forward from M4, or average independent runs in post-processing, as cluster runs do.
+3. #29: the Bloch test (Master, trajectory ensemble, analytic steady state). The ensemble side exists since
+   Phase 1: `tests/physics/` averages trajectories in memory and compares them with the master equation
+   with dense matrices, for a driven qubit among others. Master joins that comparison, deterministically.
 
 ✔ The Bloch test passes. Trace and Hermiticity are tested. README and guide no longer call Master unusable.
 

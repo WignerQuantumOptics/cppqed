@@ -818,7 +818,9 @@ A clean, comprehensive test suite is a prerequisite for both confident developme
   - `tests/unit/` (target `cppqedTests`, Catch2 v3): the Mode, Qbit and Spin operators against dense matrices; the non-Hermitian Hamiltonians of Mode and Qbit against their jump operators, thermal equilibrium of both along a trajectory, the normalization of the initial state, and the log of the jumps; the `Broadcaster` in a system of three subsystems and nested in another one, and that what it returns owns its leaf; the tolerances and the edge cases of the ODE engine; that the `Pars` objects cannot be copied; the slice order, and slicing, broadcasting and `partialTrace` of views with an offset of their own; the framework headers compiled into two translation units, which catches non-inline definitions.
   - `tests/regression/`: `jc_qjmc` against a stored reference trajectory; its continuation from the state file (a killed job resubmitted, a run stopped and continued compared bit for bit with one never stopped, and the cases in which a run must refuse to continue); that an unknown option stops the run; and which streaming mode `--dc`, `--Dt` and `--NDt` select.
 
-Still missing is most of the physics layer (§7.6.4). The rest of this section is the plan, with v2's suite as the model.
+  - `tests/physics/` (in the same binary, tag `[physics]`): physics against analytic results. Trajectories that are deterministic against closed formulas, to 1e-7: a driven, damped mode stays in a coherent state of amplitude $\alpha(t)$; Rabi oscillations of a qubit; the vacuum Rabi oscillation of the Jaynes–Cummings system at $2|g|\sqrt{n+1}$. Ensembles of trajectories against the master equation, to 5 standard errors: a strongly driven, decaying qubit (the regime of the Mollow triplet), a mode going to thermal equilibrium, and Jaynes–Cummings with drive, detunings and losses. The reference (`Physics.h`) integrates the master equation with dense matrices built from the definitions alone, so it shares nothing with the framework's operators, non-Hermitian Hamiltonians or Broadcasters.
+
+Still missing in the physics layer is what later phases bring (§7.6.4). The rest of this section is the plan, with v2's suite as the model.
 
 #### 7.6.2 v2 Test Suite Architecture
 
@@ -856,11 +858,10 @@ The full v2 architecture ports naturally to v3 for the higher layers. Beyond wha
 
 - **`run/`** and **`continue/`**: verify the trajectory driver, checkpointing, and continuation
 - **`expected/`** (full): trajectory output files compared via `numpy.allclose`; binary state files compared via a HDF5 reader once serialization is modernized
-- **`physics/`**: same structure as v2 — `FunctionComparer` for analytic limits, specific targets:
-  - Mode: coherent state evolution under drive, thermal equilibration under photon loss
-  - Qbit: Rabi oscillations under coherent drive
-  - Jaynes-Cummings: vacuum Rabi splitting, collapse-and-revival in photon number
-  - Particle: wavepacket free propagation (exact vs Schrödinger picture agreement), mechanical oscillations in lattice potential
+- **`physics/`**: Mode, Qbit and Jaynes–Cummings are covered (§7.6.1). Still to come:
+  - Master: against the dense master equation of `tests/physics/Physics.h`, deterministically, and its trace and Hermiticity ([#29](https://github.com/WignerQuantumOptics/cppqed/issues/29))
+  - Cavity Raman: a Λ atom far from resonance against the Jaynes–Cummings system it reduces to ([#101](https://github.com/WignerQuantumOptics/cppqed/issues/101))
+  - Particle: wavepacket free propagation (exact vs Schrödinger picture agreement), mechanical oscillations in a lattice potential, and the two limits with a cavity: the field following a massive atom, and the atom in the cavity's lattice ([#63](https://github.com/WignerQuantumOptics/cppqed/issues/63))
 
 Benchmarks (for Paper 2): scaling of walltime with Hilbert space dimension, comparison against QuTiP for equivalent systems — run separately from the correctness suite, not part of CTest.
 
