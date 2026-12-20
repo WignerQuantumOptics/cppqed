@@ -135,6 +135,8 @@ closed.
    (vacuum Rabi splitting), the random streams.~~ Done 2026-12-20, in `tests/physics/`: deterministic
    trajectories against closed formulas, and ensembles against the master equation with dense matrices.
    The latter is the reference that Master itself will be tested against in Phase 2.
+   #103 lists the tests of the two v2 suites that v3 lacks, by the phase that each needs; eight of them can
+   run already.
 
 ✔ No S1–S3 issue of M1 is open. The physics tests of Mode, Qbit and Jaynes–Cummings pass in CI. A run killed
 and resubmitted gives the same output as an uninterrupted one. All three hold.
@@ -174,7 +176,9 @@ needs no explicit `observerNoOp`.
 #63: the operators (`e^{inKx}` as a single diagonal, `cos` and `sin` from it by composition), the kinetic
 propagator, the initial conditions, and the particle–cavity interactions. It needs #57 and #98 (the
 quadratic spectrum), and #35 and #36 for a particle with two modes. Physics tests: free propagation of a
-wave packet (interaction against Schrödinger picture), oscillation in a lattice potential.
+wave packet (interaction against Schrödinger picture), oscillation in a lattice potential, and the limits
+that v2 tested (#103): a heavy atom that a bad cavity's field follows, with each mode function, and the ring
+cavity.
 
 ✔ A particle-in-cavity executable is in `examples/`, with its tests.
 
