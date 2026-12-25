@@ -44,10 +44,11 @@ of ρ around the jump terms.
 **Subnormal numbers.** Amplitudes that decay towards zero pass through the range below 2e-308, where
 arithmetic is many times slower. This happens to the upper levels of a mode that decays, in a long run, and to
 a band of levels around the 300th of a driven mode all the time (with one photon, α^n/√n! is below 1e-308
-from there on). It is part of what an evaluation costs as the executables are built
-([#105](https://github.com/WignerQuantumOptics/cppqed/issues/105)). `flushSubnormals.c` makes a small library
-that, preloaded, has subnormal numbers flushed to zero, and `run.py --preload` runs a session with it: the two
-sessions side by side show what they cost (see the results below).
+from there on). The executables flush such numbers to zero from their start
+([#105](https://github.com/WignerQuantumOptics/cppqed/issues/105), Developer Guide §3.6), and say so in the
+intro of a run, which `run.py` records. `keepSubnormals.c` makes a small library that, preloaded, has them
+kept, and `run.py --preload` runs a session with it: the two sessions side by side show what subnormal numbers
+would cost (see the results below).
 
 ### A timing session on another machine
 
@@ -70,8 +71,8 @@ scp <machine>:cppqed-picture-session/results.tar.gz .
 ```
 
 `session.sh` builds the two executables without network (minutes), runs the session as built and once more
-with subnormal numbers flushed to zero (under an hour together), and packs the raw results, the tables, its
-log and the description of the build. Its options (`--core`, `--label`, `--rounds`, `--jobs`), and where it
+with subnormal numbers kept (under an hour together), and packs the raw results, the tables, the ratio of the
+two sessions, its log and the description of the build. Its options (`--core`, `--label`, `--rounds`, `--jobs`), and where it
 looks for the toolchain, are at its head. It never overwrites results.
 
 ## The cases
@@ -91,10 +92,14 @@ Two machines so far:
   [tables](results/2026-12-25-development-laptop.md), [raw](results/2026-12-25-development-laptop.json);
 - the cloud machine `zen2-vm` (16 virtual cores of an AMD EPYC of the Zen 2 generation under KVM, GCC 16.2,
   Boost 1.92, Eigen 5.0.1; [build](results/2026-12-25-zen2-vm-build.txt)), counts and timings, pinned to one
-  core, medians of five processes: [tables](results/2026-12-25-zen2-vm.md),
-  [raw](results/2026-12-25-zen2-vm.json); the same with subnormal numbers flushed to zero:
-  [tables](results/2026-12-25-zen2-vm-flushed.md), [raw](results/2026-12-25-zen2-vm-flushed.json); and the
-  one over the other: [what subnormal numbers cost](results/2026-12-25-zen2-vm-subnormals.md).
+  core, medians of five processes. Two sessions, from before the executables flushed subnormal numbers by
+  themselves (commit `b72e0430`):
+  - with subnormal numbers flushed to zero by a preloaded library, which set what the executables set now:
+    [tables](results/2026-12-25-zen2-vm-flushed.md), [raw](results/2026-12-25-zen2-vm-flushed.json). **The
+    times quoted below are from this session**;
+  - as built then, with subnormal numbers kept: [tables](results/2026-12-25-zen2-vm.md),
+    [raw](results/2026-12-25-zen2-vm.json);
+  - and the second over the first: [what subnormal numbers cost](results/2026-12-25-zen2-vm-subnormals.md).
 
 The counts agree between the two machines and compilers: 139 of 144 cost figures are the same, the rest
 within 1.3%. The timing runs on the cloud machine agree among their five processes within 3.5%, nine in ten within 1.6%.
@@ -118,10 +123,11 @@ On `zen2-vm`, the time of an evaluation in a picture over that in the Schröding
 
 | | UIP | IP |
 |---|---|---|
-| a single mode, detuned, cutoff 32 to 512 | 1.28 to 1.33 | 1.20 to 1.27 |
-| a single mode, cutoff 1024 | 1.12 | 1.07 |
-| a single mode on resonance (δ = 0), cutoff 64 | 1.00 | 1.36 |
-| Jaynes–Cummings under the master equation, detuned, cutoff 6 to 24 | 1.34 to 1.41 | 1.25 to 1.36 |
+| a driven mode, detuned, cutoff 32 to 512 | 1.28 to 1.33 | 1.21 to 1.27 |
+| a driven mode, cutoff 1024 | 1.08 | 1.01 |
+| a driven mode on resonance (δ = 0), cutoff 64 | 1.00 | 1.36 |
+| a mode decaying freely, δ = −10, cutoff 32 to 512 | 1.32 to 1.47 | not resolved |
+| Jaynes–Cummings under the master equation, detuned, cutoff 6 to 24 | 1.34 to 1.41 | 1.25 to 1.35 |
 | the same on resonance, cutoff 12 | 1.00 | 1.38 |
 
 In absolute terms an evaluation of the single mode takes 0.39 µs at a cutoff of 32 and 10.7 µs at 1024 in the
@@ -134,19 +140,20 @@ same in the interaction picture.
 
 | | to an accuracy of 1e-4 | to 1e-7 |
 |---|---|---|
-| driven mode, δ = −10, cutoff 32 / 64 / 128 / 256 / 512 / 1024 | 1.3 / 2.4 / 4.3 / 8.1 / 16 / 33 | 0.37 / 0.64 / 1.2 / 2.2 / 4.2 / 9.0 |
-| driven mode, cutoff 64, δ = 0 / −1 / −100 / −1000 | 0.82 / 1.4 / 2.9 / 2.2 | 0.59 / 0.69 / 0.73 / 0.54 |
-| Jaynes–Cummings (master), cutoff 12, g = 5, δ = 0 / −10 / −30 / −100 / −300 | 0.32 / 0.84 / 1.7 / 3.4 / 6.3 | 0.28 / 0.90 / 1.8 / 3.3 / 4.1 |
-| the same in the unitary part of the picture (`UIP`) | 1.00 / 0.80 / 1.5 / 3.3 / 6.0 | 1.00 / 0.86 / 1.7 / 3.1 / 3.9 |
+| driven mode, δ = −10, cutoff 32 / 64 / 128 / 256 / 512 / 1024 | 1.3 / 2.4 / 4.3 / 8.1 / 15 / 35 | 0.37 / 0.64 / 1.2 / 2.2 / 4.2 / 9.5 |
+| driven mode, cutoff 64, δ = 0 / −1 / −100 / −1000 | 0.82 / 1.4 / 2.9 / 2.2 | 0.59 / 0.69 / 0.73 / 0.55 |
+| Jaynes–Cummings (master), cutoff 12, g = 5, δ = 0 / −10 / −30 / −100 / −300 | 0.32 / 0.84 / 1.7 / 3.4 / 6.2 | 0.28 / 0.90 / 1.8 / 3.3 / 4.1 |
+| the same in the unitary part of the picture (`UIP`) | 1.00 / 0.80 / 1.6 / 3.3 / 5.9 | 1.00 / 0.86 / 1.7 / 3.1 / 3.9 |
 | Jaynes–Cummings (master), δ = −30, g = 5, cutoff 6 / 12 / 24 | 1.0 / 1.7 / 3.1 | 1.9 / 1.8 / 2.0 |
 
 For the mode that decays freely the interaction picture's run takes no time that could be measured (222
-evaluations, however long the run). In `UIP` it is 9 to 21 times faster than the Schrödinger picture at
-δ = −10, and about 200 times at δ = −100.
+evaluations, however long the run). In `UIP` it is 6 to 13 times faster than the Schrödinger picture at
+δ = −10, and 170 to 200 times at δ = −100.
 
 ### What subnormal numbers cost
 
-The time of an evaluation as built over that with subnormal numbers flushed to zero, on `zen2-vm`:
+The executables flush subnormal numbers to zero, so this is what is avoided: the time of an evaluation with
+subnormal numbers kept over that with them flushed to zero, on `zen2-vm`:
 
 | | Sch | UIP | IP |
 |---|---|---|---|
@@ -158,8 +165,12 @@ The time of an evaluation as built over that with subnormal numbers flushed to z
 On the development laptop, an Intel processor of the 12th generation, the same runs gave 10 for the mode
 decaying to the vacuum (1.8 µs against 0.17 µs, cutoff 32) and 1.9 for the driven mode at a cutoff of 1024 in
 the interaction picture (13 µs against 6.8 µs). That machine is too noisy for figures to quote, but not by
-such factors: what a subnormal number costs depends on the processor, and Intel's cost far more than this AMD's
-([#105](https://github.com/WignerQuantumOptics/cppqed/issues/105)).
+such factors: what a subnormal number costs depends on the processor, and Intel's cost far more than this AMD's.
+Hence the flushing ([#105](https://github.com/WignerQuantumOptics/cppqed/issues/105)). With it built in, on
+the same laptop (2026-12-26): the decaying mode in a run ten times as long, where more of the time is spent
+among subnormal numbers, takes 0.14 µs for an evaluation, and 2.7 µs with them kept, 20 times more; the
+driven mode at a cutoff of 1024, 6.7 µs and 13 µs. The results of the two runs are the same to 17 digits
+wherever the amplitudes are above 1e-261, and the steps of the ODE engine are the same throughout.
 
 ## Reading them
 
@@ -167,12 +178,13 @@ such factors: what a subnormal number costs depends on the processor, and Intel'
   explicit integrator's step is bounded by the fastest free frequency or decay rate of the truncated space,
   N|z| for a mode of cutoff N, whether or not the upper levels are populated. The driven mode takes 4 674 to
   103 866 evaluations from a cutoff of 32 to 1024 in the Schrödinger picture, and 2 922 to 2 940 in the
-  interaction picture, to an accuracy of 1e-4. In wall time that is 1.3 times faster at 32 and 33 times at 1024.
+  interaction picture, to an accuracy of 1e-4. In wall time that is 1.3 times faster at 32 and 35 times at 1024.
 - **Where the propagator takes everything, the gain is the largest.** A mode that only decays leaves the ODE
   engine nothing to integrate: 27 steps at any cutoff and detuning, which are the steps to the ten instants of
   output and the tries for the instants of the three jumps.
 - **An evaluation costs a fifth to two fifths more in a picture.** For a single mode this is the update of
-  the coefficients, of an operator as large as the state: 1.2 to 1.3 times. Under the master equation it is
+  the coefficients, of an operator as large as the state: 1.2 to 1.3 times when driven, up to 1.5 times
+  when it only decays. Under the master equation it is
   the two transformations of ρ around the jump terms: 1.25 to 1.4 times
   ([#107](https://github.com/WignerQuantumOptics/cppqed/issues/107)). The unitary part costs a little more
   than the whole, because the decay stays in the term as one more diagonal to apply. Where the propagator
@@ -201,7 +213,7 @@ such factors: what a subnormal number costs depends on the processor, and Intel'
 
 ## Still to measure
 
-- The same on an Intel machine (`bench`), where subnormal numbers cost more.
+- The same on an Intel machine (`bench`), also with subnormal numbers kept, where they cost more.
 - A quantum-jump trajectory of the Jaynes–Cummings system with many jumps. It has no reference to be accurate
   against, since a small difference decides which jump comes next; at the default tolerances and on
   resonance (κ = γ = 1, g = 5, cutoff 12, T = 3) the three pictures take 361 to 363 steps.

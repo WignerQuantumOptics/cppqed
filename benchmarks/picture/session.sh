@@ -25,8 +25,8 @@
 # The toolchain is looked for under $TOOLCHAIN (default ~/opt/toolchain: bin, lib64, the packages), and where it
 # is not there, in the system.
 #
-# Two sessions are measured, one after the other: the executables as they are built, and the same with subnormal
-# numbers flushed to zero (flushSubnormals.c, preloaded), which shows what those cost.
+# Two sessions are measured, one after the other: the executables as they are built, which flush subnormal numbers
+# to zero (#105), and the same with such numbers kept (keepSubnormals.c, preloaded), which shows what they would cost.
 set -euo pipefail
 
 cd "$(dirname "$0")"
@@ -112,7 +112,7 @@ session() {
     echo "$(date '+%F %T') the build failed: its output is in $root/build.log" > FAILED
     exit 1
   fi
-  cc -O2 -shared -fPIC cppqed/benchmarks/picture/flushSubnormals.c -o flushSubnormals.so
+  cc -O2 -shared -fPIC cppqed/benchmarks/picture/keepSubnormals.c -o keepSubnormals.so
 
   mkdir results
   {
@@ -130,10 +130,16 @@ session() {
   python3 $py/run.py build "results/$day-$label.json" --timings --core "$core" --rounds "$rounds" --label "$label" --commit "$(cat COMMIT)" $smoke
   python3 $py/report.py "results/$day-$label.json" > "results/$day-$label.md"
 
-  echo "$(date '+%F %T') measuring, with subnormal numbers flushed to zero"
-  python3 $py/run.py build "results/$day-$label-flushed.json" --timings --core "$core" --rounds "$rounds" --label "$label" --commit "$(cat COMMIT)" \
-          --preload flushSubnormals.so $smoke
-  python3 $py/report.py "results/$day-$label-flushed.json" > "results/$day-$label-flushed.md"
+  # whether the preloaded library took effect is in the intro of a run
+  if LD_PRELOAD=$root/keepSubnormals.so build/examples/mode_qjmc --T 0 | grep -q '^# Subnormal numbers are not flushed to zero'; then
+    echo "$(date '+%F %T') measuring, with subnormal numbers kept"
+    python3 $py/run.py build "results/$day-$label-subnormals-kept.json" --timings --core "$core" --rounds "$rounds" --label "$label" --commit "$(cat COMMIT)" \
+            --preload keepSubnormals.so $smoke
+    python3 $py/report.py "results/$day-$label-subnormals-kept.json" > "results/$day-$label-subnormals-kept.md"
+    python3 $py/report.py --ratio "results/$day-$label-subnormals-kept.json" "results/$day-$label.json" > "results/$day-$label-subnormals.md"
+  else
+    echo "$(date '+%F %T') keepSubnormals.so has no effect here: the session with subnormal numbers kept is left out"
+  fi
 
   cp configure.log build.log results/
   echo "$(date '+%F %T') packing"

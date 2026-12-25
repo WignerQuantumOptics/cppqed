@@ -12,8 +12,8 @@ Prints Markdown tables from a results file of run.py. The accuracies default to 
 - For a session recorded with --timings: the time of an evaluation in each picture, and from the two the wall time at
   equal accuracy, evaluations times the time of one. A star marks a time whose processes span more than 10% of their
   median; a dash, one that the run could not resolve.
-- With --ratio: the time of an evaluation in RESULTS over that in OTHER, case by case. For a session as built against
-  one with subnormal numbers flushed to zero (run.py --preload), this is what subnormal numbers cost.
+- With --ratio: the time of an evaluation in RESULTS over that in OTHER, case by case. For a session with subnormal
+  numbers kept (run.py --preload) against one with them flushed to zero, this is what subnormal numbers cost.
 
 The time of an evaluation is calculated here from what run.py recorded: the median time of the processes less that of
 the start of a process, over the evaluations. It counts as resolved if the run took at least 0.2 s beyond the start,
@@ -27,6 +27,11 @@ PICTURES = ['Sch', 'UIP', 'IP']
 SYSTEMS = [('mode driven', 'A driven, damped mode (`mode_qjmc`), one photon in the steady state', ['cutoff', 'delta']),
            ('mode free', 'A mode decaying from four photons, without a drive (`mode_qjmc`)', ['cutoff', 'delta']),
            ('jc', 'Jaynes–Cummings under the master equation (`jc_master`)', ['cutoff', 'delta', 'g'])]
+
+
+def subnormals(results):
+    """What the session recorded of subnormal numbers (since #105, when the executables began to flush them)."""
+    return {'flushed': 'subnormal numbers flushed to zero', 'kept': 'subnormal numbers kept'}.get(results.get('subnormals'))
 
 
 def cheapest(runs, accuracy):
@@ -107,7 +112,8 @@ def ratio(first, second):
         results = json.load(f)
     with open(second) as f:
         others = json.load(f)
-    name = lambda r: f"{r['date']}, {r['label']}" + (f", `{r['preload']}` preloaded" if r.get('preload') else ', as built')
+    name = lambda r: (f"{r['date']}, {r['label']}" + (f", `{r['preload']}` preloaded" if r.get('preload') else ', as built')
+                      + (f" ({subnormals(r)})" if subnormals(r) else ''))
     print(f"The time of an evaluation: session {name(results)}, over session {name(others)}. Commit `{results['commit'][:8]}`.\n")
     for system, title, parameters in SYSTEMS:
         cases, other = ([c for c in r['cases'] if c['system'] == system and 'timing' in c] for r in (results, others))
@@ -126,7 +132,8 @@ def main():
 
     print(f"Session: {results['date']}, commit `{results['commit'][:8]}{'-dirty' if results['commit'].endswith('dirty') else ''}`"
           + (f", {results['label']}" if results['label'] else '') + ('' if timings else '; wall times not recorded for quotation')
-          + (f"; every process with `{results['preload']}` preloaded" if results.get('preload') else '') + '.\n')
+          + (f"; every process with `{results['preload']}` preloaded" if results.get('preload') else '')
+          + (f"; {subnormals(results)}" if subnormals(results) else '') + '.\n')
 
     if 'lscpu' in results:
         print('```')

@@ -28,9 +28,10 @@ Two things are measured.
      from the pinned core (steal), at the start and at the end.
    - Subnormal numbers. Amplitudes that decay towards zero pass through the range below 2e-308, where arithmetic is
      many times slower: the upper levels of a mode that decays, in a long run, and a band of levels around the 300th
-     of a driven mode all the time. This is part of what an evaluation costs as the executables are built. With
-     --preload LIBRARY the processes run with that library preloaded (LD_PRELOAD): flushSubnormals.c beside this
-     file makes one that has subnormal numbers flushed to zero, for a second session that shows what they cost.
+     of a driven mode all the time. C++QED's executables flush such numbers to zero (#105) and say so in the intro
+     of a run, which goes into the output. With --preload LIBRARY the processes run with that library preloaded
+     (LD_PRELOAD): keepSubnormals.c beside this file makes one that has subnormal numbers kept, for a second
+     session that shows what they would cost.
 
 The cases:
 - mode:   a damped, detuned mode as a quantum-jump trajectory (mode_qjmc). The state stays coherent, so the reference
@@ -211,6 +212,15 @@ def timing(system, rounds):
     return res
 
 
+def subnormals(build):
+    """What the intro of a run says of subnormal numbers: 'flushed' or 'kept'; None for an executable from before #105."""
+    result = subprocess.run([*runner, os.path.join(build, 'examples', 'mode_qjmc'), '--T', '0'], capture_output=True, text=True, env=environment)
+    for line in result.stdout.splitlines():
+        if line.startswith('# Subnormal numbers are '):
+            return 'kept' if ' not ' in line else 'flushed'
+    return None
+
+
 def machine_state(core):
     res = {'time': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}
     try:
@@ -273,7 +283,8 @@ def main():
             commit += '-dirty'
 
     results = {'label': option(args, '--label', ''), 'timings': timings, 'commit': commit, 'date': time.strftime('%Y-%m-%d'),
-               'core': core, 'rounds': rounds if timings else None, 'preload': os.path.basename(preload) if preload else None, **machine_description(), 'stateAtStart': machine_state(core), 'cases': []}
+               'core': core, 'rounds': rounds if timings else None, 'preload': os.path.basename(preload) if preload else None,
+               'subnormals': subnormals(build), **machine_description(), 'stateAtStart': machine_state(core), 'cases': []}
     ladder = LADDER[2::4] if quick else LADDER
 
     for name, cases, System in [('mode', mode_cases(quick), Mode), ('jc', jc_cases(quick), JaynesCummings)]:
