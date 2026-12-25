@@ -49,13 +49,14 @@ CPPQEDutils/      physics-agnostic scaffolding: ODE.h (Boost.Odeint, RKCK54), Tr
 CPPQEDcore/
   quantumdata/        StateVector, DensityOperator, LazyDensityOperator (LDO)
   quantumoperator/    SparseMatrix (MultiDiagonal comes from the library)
-  quantumtrajectory/  QuantumTrajectory.h, Master.h, QuantumJumpMonteCarlo.h — header-only
+  quantumtrajectory/  QuantumTrajectory.h, Master.h, QuantumJumpMonteCarlo.h, Schrödinger.h — header-only
   quantumdynamics/    Hamiltonian, Liouvillian, ExactPropagator, ExpectationValues,
                       Composite.h (Broadcaster); namespace quantumdynamics
 CPPQEDelements/
   subsystems/     Mode, Qbit, Spin
   interactions/   JaynesCummings.h
-examples/         jc_qjmc.cc, the reference executable (CMake builds every *.cc here)
+examples/         jc_qjmc.cc, the reference executable, and jc_master.cc, the same system under the master
+                  equation (CMake builds every *.cc here; a new one needs CMake to be run again)
 tests/            unit/ and physics/ (Catch2, one binary), regression/ (CTest, Python 3)
 ```
 
@@ -129,15 +130,21 @@ cmake --build build --target <executable>
     deliberately not reproduced.
   - Where phase tabulation is needed, use a separate `(alpha, freqs)` MultiDiagonal pair
     in the physics layer.
-- **Master equation reuses state-vector code.**
-  - It broadcasts `H_eff/i` over the columns of ρ (the code calls this row iteration: the
-    row index runs along a column), then applies `twoTimesRealPartOfSelf`
-    (X + X†) to obtain the full Lindblad equation minus the recycling terms.
-  - The recycling terms `J ρ J†` come from the superoperator loop.
+- **Master equation reuses state-vector code.** `Master` is built from the `(ha, li, ev)` of a trajectory.
+  - It applies `H_eff/i` to every column of ρ as to a state vector, then `twoTimesRealPartOfSelf` (X + X†),
+    to obtain the full Lindblad equation minus the recycling terms (`master::derivative`).
+  - The recycling terms `J ρ J†` come from the superoperator loop. Each superoperator has to be JρJ† of the
+    jump as it is truncated, with the rate, not its square root (#28). Then, and with the rule on H_eff
+    above, the right-hand side has no trace.
   - ρ is re-symmetrized and renormalized after each step. The re-symmetrization is essential, not cosmetic:
     X + X† equals the Lindblad terms only for a Hermitian ρ, and under it the anti-Hermitian part that
     rounding creates is not damped but grows exponentially. (Met in the dense reference of the physics
     tests, 2026-12-20, where the same shortcut took ρ to 1e24 by t = 4.) Never remove or defer it.
+  - What a step leaves of the two defects is logged before it is removed (`maxNonHermiticity`,
+    `maxTraceDeviation` in the outro): rounding in a consistent system. Keep this record: the
+    renormalization would otherwise hide a Hamiltonian or a superoperator that doesn't belong to the jumps.
+  - No exact propagator yet (#30, #57). When ρ → UρU† comes back (U on the columns, adjoint, U on the
+    columns), nothing follows it: v3's old code ended in a `conj(ρ)`, which conjugated the result (#27).
 - **LDO abstracts over the state type.** Expectation values take a
   `lazy_density_operator`, so the same functional works for a pure state, a mixed state,
   and an ensemble average.
@@ -195,22 +202,10 @@ cmake --build build --target <executable>
 
 ## Current state and known problems
 
-**The master equation does not compile**, so there are no current Master results at all.
-Finding IDs (B…) refer to `dev/review-2026-10/findings.md`.
-
-- `Master.h` (and `Schrödinger.h`) still use the API removed in 2bc5d3f8 (2024-04-30):
-  `QuantumSystemDynamics.h`, `getHa/getLi/getEx`, `hamiltonian_ns::broadcast`. Nothing
-  includes them, so the build doesn't notice (B4). Port Master to the `(ha, li, ev[, ex])`
-  API that QJMC uses.
-- Once it compiles, two known defects each corrupt it independently (library finding F5,
-  `twoTimesRealPartOfSelf` quadrupling the diagonal, arrived fixed with the switch to the
-  library; B7, the `SliceIterator` first-slice offset, is fixed, #34):
-  - B3: `conj(m.rho)` after every step
-  - B5: Mode superoperators get √rate instead of rate
-- **Confirmation:** a driven-qubit Bloch-equation test comparing three results:
-  - Master
-  - QJMC ensemble
-  - the analytic optical-Bloch steady state
+**The master equation works** (Phase 2, 2026-12-25): `Master.h` is ported to `(ha, li, ev)`, the two known
+defects are fixed (#27, #28), and it is verified against the dense reference, closed formulas and ensembles
+(`tests/physics/testMaster.cc`). `Schrödinger.h` is ported as well. Both run in the Schrödinger picture only,
+like the trajectories: Master with a non-unitary U is #30.
 
 Other known problems:
 - `UnaryDiagonalPropagator` operator bodies are unimplemented. This is the highest
@@ -251,7 +246,7 @@ current when a phase or a decision closes.
      the K outermost states of either end. Decide per operator which one is meant (#63).
 3. Restore autostop (`hana::for_each` over the TDP, or flatten it to
    `valarray<double>`).
-4. Re-verify the master equation (Bloch test above).
+4. ~~Re-verify the master equation.~~ Done 2026-12-25 (the Bloch test is in `testMaster.cc`).
 5. Documentation and tutorials.
 
 Later or under discussion, so **don't start these unasked**:
@@ -286,13 +281,14 @@ Later or under discussion, so **don't start these unasked**:
   - `testPars.cc`: `Pars` structs can't be copied or moved, and parsing writes into them (#50)
   - `testTrajectory.cc`: a log through an archive and back, bit for bit (#95); the multiples of Dt (#96)
   - `testHeaders.cc`, compiled twice as two translation units, so a non-inline
-    definition in a framework header fails the link (#51). Keep framework headers
+    definition in a framework header fails the link (#51). A new framework header is included there. Keep framework headers
     ODR-clean: `inline` or templates only.
 - `tests/regression/`: `jc_qjmc` against a stored reference (`compareTrajectory.py`).
   Regenerate the reference only for an intended change of results, and say so in the
   commit message. `continuation.py` emulates a killed job by cutting the files of a finished run, and
   checks that the resubmitted run gives the data lines of an uninterrupted one, and that a run without a
-  usable state refuses to continue (#43, #48). `unknownOptions.py` checks that a misspelt option or a stray
+  usable state refuses to continue (#43, #48); it runs for `jc_master` too, and a new trajectory type with
+  an executable gets this test. `unknownOptions.py` checks that a misspelt option or a stray
   argument stops the run (#44), and `runControl.py` which streaming mode the options select (#45), the
   digits of `--streamSwitch` (#46), and that every jump is logged underway (#41). A refused run is expected
   to exit with code 1 (#102).
@@ -322,9 +318,16 @@ Later or under discussion, so **don't start these unasked**:
     independently of the framework's operators, Hamiltonians and Broadcasters. A new subsystem or
     interaction gets an ensemble test against it. When a statistical test is new, run it once with
     several times the trajectories: a real discrepancy grows in units of the standard error.
-  - Still to come, with the phases they need: Master against the same reference, deterministically, and
-    its trace and Hermiticity (#29); cavity Raman with the multilevel system (#101); the two limits of an
-    atom moving in a cavity (#63).
+  - `testMaster.cc`: every superoperator against JρJ† of its jump (`superoperatorOn`), and Master's
+    right-hand side against the Lindblad equation with dense matrices, to 1e-13; its solution against the
+    dense reference for the three systems of the ensemble tests, to 1e-7 (measured 1e-10); a resonantly
+    driven qubit in the regime of the Mollow triplet against the closed solution of the Bloch equations;
+    the steady state of the optical Bloch equations; thermal equilibrium; the Bloch test (Master, an
+    ensemble, the analytic steady state); and the logged defects of ρ at rounding. A new subsystem's
+    superoperators go into the first of these.
+  - The Schrödinger equation: Rabi oscillations of closed systems, with the norm conserved.
+  - Still to come, with the phases they need: cavity Raman with the multilevel system (#101); the two
+    limits of an atom moving in a cavity (#63).
 
 Operators are truncated, so compare against the truncated dense result, never against
 textbook commutators.

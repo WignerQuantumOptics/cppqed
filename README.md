@@ -6,7 +6,7 @@
 
 **A C++23 framework for high-performance simulation of open quantum dynamics**
 
-C++QED is a framework for simulating open quantum systems — quantum-jump Monte Carlo (QJMC) trajectories and the Lindblad master equation (the latter is being ported, see [Status](#status)) — targeting production-scale runs on HPC/HTC clusters. It is the successor to C++QED v2, rewritten in a modern C++20 functional style while preserving the core performance principle: **compile-time resolution of the full tensor-product structure of the Hilbert space**.
+C++QED is a framework for simulating open quantum systems — quantum-jump Monte Carlo (QJMC) trajectories and the Lindblad master equation — targeting production-scale runs on HPC/HTC clusters. It is the successor to C++QED v2, rewritten in a modern C++20 functional style while preserving the core performance principle: **compile-time resolution of the full tensor-product structure of the Hilbert space**.
 
 📖 **[Developer Guide](https://wignerquantumoptics.github.io/cppqed/)** — narrative documentation, design rationale, and a file reference.
 
@@ -36,7 +36,7 @@ If you are exploring a new system interactively, use QuTiP. If you are running t
 - **Multi-diagonal sparse operators.** The generators of quantum-optical dynamics (ladder, number, Kerr, two-photon drive, Jaynes–Cummings coupling) are multi-diagonal in the Fock basis; the unitaries they generate (displacement, squeezing) are not. `MultiDiagonal` is closed under composition, direct product, and Hermitian conjugation, with exact offset arithmetic.
 - **Unified trajectory driver.** A single `run()` function handles checkpointing, the continuation of a finished run, adaptive output density, and structured JSON logging. A killed job that is resubmitted goes on from its last saved state (`--sdf`); without one it stops with an error instead of starting over. (Not there yet: autostopping at steady state is broken.)
 - **QJMC ensemble parallelism.** The natural HTC model: submit N independent single-trajectory jobs; average in post-processing. `pcg64` provides provably independent parallel streams.
-- **Master equation.** Lindblad master equation on full density operators, using the same `H/i` convention and non-Hermitian picture as QJMC — state-vector operations are broadcast directly over density operator indices. **Not usable at present:** `Master.h` is written against an API removed in 2024 and does not compile ([#26](https://github.com/WignerQuantumOptics/cppqed/issues/26)); it is being ported and re-verified ([#15](https://github.com/WignerQuantumOptics/cppqed/issues/15)).
+- **Master equation.** Lindblad master equation on full density operators, using the same `H/i` convention and non-Hermitian picture as QJMC — state-vector operations are broadcast directly over density operator indices, so a system written for trajectories runs under the master equation unchanged (`examples/jc_master.cc`). It is tested against an independent integration with dense matrices, against closed formulas, and against ensembles of trajectories. For now it runs in the Schrödinger picture, as the trajectories do.
 
 ---
 
@@ -59,7 +59,7 @@ CPPQEDutils/                    Generic scaffolding
 CPPQEDcore/
   quantumdata/                  StateVector, DensityOperator, LazyDensityOperator (lazy pure/mixed state)
   quantumoperator/              SparseMatrix (MultiDiagonal comes from the library)
-  quantumtrajectory/            QJMC; the master equation (being ported)
+  quantumtrajectory/            QJMC, the master equation, the Schrödinger equation
   quantumdynamics/              Hamiltonian, Liouvillian, ExactPropagator, ExpectationValues,
                                 Composite.h (Broadcaster: lifts subsystems to full tensor-product rank)
 
@@ -132,6 +132,12 @@ Run it from bash as:
 
 `--Dt` streams at intervals of simulated time. Without it, the output comes after every tenth ODE step (`--dc`, denser where the dynamics is fast). The qubit's decay rate is `--gamma_mq`; `--help` lists all options, and an option it doesn't list stops the run.
 
+The same system under the master equation is `examples/jc_master.cc`. It differs in three lines: the parameters are `trajectory::Pars<master::Pars>`, the state is `DensityOperator<2>{psi}`, and the call is `quantumtrajectory::run<ODE_EngineBoost>(…)`. The density operator has the square of the state vector's size, so this is for small cutoffs:
+
+```bash
+./jc_master --T 20 --Dt 0.1 --o results/master.out --gamma_mq 0.1 --kappam 0.1 --cutoffm 20 --g 5.0 --etam 1.
+```
+
 
 ### Photon blockade breakdown (driven-dissipative Jaynes-Cummings model)
 
@@ -192,7 +198,7 @@ Two papers are in preparation for *SciPost Physics Codebases*:
 
 ## Status
 
-C++QED v3 is under active development. The Jaynes-Cummings QJMC example compiles and runs, and CI checks it against a reference trajectory. Not working yet: the master equation, ensembles within one process, exact propagators (the interaction picture), and autostopping. v2's stepwise QJMC algorithm is not ported. Open items are tracked in the [issue tracker](https://github.com/WignerQuantumOptics/cppqed/issues) and described in the [Developer Guide](https://wignerquantumoptics.github.io/cppqed/) (§7).
+C++QED v3 is under active development. The Jaynes-Cummings example runs as a quantum-jump trajectory (`jc_qjmc`) and under the master equation (`jc_master`). CI checks the trajectory against a stored reference, and both against analytic results and against each other. Not working yet: ensembles within one process, exact propagators (the interaction picture), and autostopping. v2's stepwise QJMC algorithm is not ported. Open items are tracked in the [issue tracker](https://github.com/WignerQuantumOptics/cppqed/issues) and described in the [Developer Guide](https://wignerquantumoptics.github.io/cppqed/) (§7).
 
 ---
 

@@ -241,7 +241,7 @@ The `stochastic` concept extends `uniform_step` with:
 |---|---|
 | `quantumdata` | Quantum state representations: `StateVector`, `DensityOperator`, `LazyDensityOperator` |
 | `quantumoperator` | `SparseMatrix`, a general sparse operator. `MultiDiagonal` comes from cppqed-multidiagonal (§4.3) |
-| `quantumtrajectory` | Trajectory types: QJMC, which satisfies `adaptive`. `Master.h` and `Schrödinger.h` are written against an API removed in 2024 and do not compile (§7.1, §7.3) |
+| `quantumtrajectory` | Trajectory types, each satisfying `adaptive`: QJMC, `Master` (§4.4.2) and `Schrödinger` (a closed system: a Hamiltonian and expectation values, no Liouvillian) |
 | `quantumdynamics` | Physical system descriptors: `Hamiltonian`, `Liouvillian`, `ExactPropagator`, `ExpectationValues` |
 
 ### 4.2 quantumdata: LazyDensityOperator.h
@@ -316,21 +316,28 @@ Shared infrastructure:
 
 Solves the Lindblad master equation directly on a `DensityOperator<RANK>`.
 
-**Status: does not compile.** `Master.h` still uses the API removed in 2024 (`QuantumSystemDynamics.h`, `getHa`/`getLi`/`getEx`, `hamiltonian_ns::broadcast`), and nothing includes it ([#26](https://github.com/WignerQuantumOptics/cppqed/issues/26)). Once it is ported, two known defects each corrupt its results ([#27](https://github.com/WignerQuantumOptics/cppqed/issues/27), [#28](https://github.com/WignerQuantumOptics/cppqed/issues/28)), and a non-unitary $U$ needs superoperators that know about the picture ([#30](https://github.com/WignerQuantumOptics/cppqed/issues/30)). The Bloch-equation test ([#29](https://github.com/WignerQuantumOptics/cppqed/issues/29)) is the confirmation. What follows describes the design.
+**Status: works, in the Schrödinger picture.** `Master<RANK,HA,EV,OE>` is built from what a quantum-jump trajectory is built from, `(ha, li, ev)`, by `master::make<OE>(ha, li, ev, descr, rho, p)`, and run by `quantumtrajectory::run<OE>(ha, li, ev, descr, rho, p, observer)`. A system written for trajectories runs under the master equation unchanged: `examples/jc_master.cc` differs from `jc_qjmc.cc` in the parameters, the state and the call. Every Lindblad needs its superoperator; one without stops the run at construction. An exact propagator, and with it the interaction picture, is not there yet ([#30](https://github.com/WignerQuantumOptics/cppqed/issues/30), [#57](https://github.com/WignerQuantumOptics/cppqed/issues/57)).
 
-Key design insight — **reuse of state-vector operations for density matrix evolution, exploiting the H/i convention:**
+Key design insight — **reuse of state-vector operations for density matrix evolution, exploiting the H/i convention** (`master::derivative`):
 
-- **Deterministic part** of Lindblad: applies the Hamiltonian to every column of `ρ` (a column, with the row index running along it, has the shape of a state vector; the code calls this row iteration), giving $\frac{H_\text{eff}}{i}\rho$ in `drhodt`, then calls `twoTimesRealPartOfSelf(drhodt)` which computes `X + X†` in place, yielding:
+- **Deterministic part** of Lindblad: applies the Hamiltonian to every column of `ρ` (a column, with the row index running along it, has the shape of a state vector), giving $\frac{H_\text{eff}}{i}\rho$ in `drhodt`, then calls `twoTimesRealPartOfSelf(drhodt)` which computes `X + X†` in place, yielding:
 
 $$-i[H_\text{phys},\rho] - \frac{1}{2}\sum_k\left(J_k^\dagger J_k \rho + \rho J_k^\dagger J_k\right)$$
 
 This is the full Lindblad equation **except** the recycling terms $J_k\rho J_k^\dagger$.
 
 - **Recycling / jump part**: the $J_k\rho J_k^\dagger$ terms are handled separately by the `applySuperoperator` loop over each `Lindblad`. The decomposition exactly mirrors the QJMC split between coherent evolution and quantum jumps.
-- **Exact propagator** `ρ → UρU†`: calls `exact_propagator_ns::broadcast` twice, with a `hermitianConjugateSelf` in between. $U$ is not necessarily unitary (e.g. for Mode, $U(t) = \text{diag}(1, e^{-zt}, \ldots)$ with complex $z$) — the same algebra works regardless.
-- `rowIterationOffsets_` is precomputed once in the constructor via `calculateSlicesOffsets<compileTimeOrdinals<RANK>>` and shared by all three operations.
+- The offsets of the columns are a `SliceOffsets<compileTimeOrdinals<RANK>,2*RANK>`, calculated at the first step.
 
-After each ODE step, `ρ` is symmetrized (`twoTimesRealPartOfSelf`) and renormalized to counteract numerical drift from Hermiticity and trace.
+**The trace is conserved by construction, given two consistencies.** The right-hand side has no trace when the anti-Hermitian part of the Hamiltonian is the full $\tfrac12\sum J^\dagger J$ of the jumps as they are truncated (§6.1; the same condition that the integrating QJMC relies on), and each superoperator is $J\rho J^\dagger$ of the same truncated $J$ with the same rate. Mode's superoperators used to get the square root of the rate ([#28](https://github.com/WignerQuantumOptics/cppqed/issues/28)).
+
+**After each ODE step, `ρ` is made Hermitian** (`twoTimesRealPartOfSelf`) **and of trace 1** (`renorm`). The first is essential, not cosmetic: $X + X^\dagger$ equals the Lindblad terms only for a Hermitian $\rho$, and under this shortcut the anti-Hermitian part that rounding creates is not damped but grows exponentially, at the differences of the decay rates of the levels. Before the two are applied, what the step left of either defect is recorded, and the largest of each goes into the outro of the log: `maxNonHermiticity` and `maxTraceDeviation`. Both are rounding ($10^{-15}$) in a consistent system; with a superoperator of a wrong rate the trace is off by $10^{-2}$ in a step. So the renormalization cannot hide such a defect: read the outro.
+
+The state file holds `ρ`, the time, the state of the ODE engine and the log, and a run continues from it bit for bit, as a trajectory does (`jc_master_continuation` in the tests).
+
+What v2 did after each step for an exact propagator, `ρ → UρU†` by applying $U$ to the columns, taking the adjoint, and applying $U$ again, comes back with the propagators. v3's port of it ended in a `conj(ρ)` that conjugated the result ([#27](https://github.com/WignerQuantumOptics/cppqed/issues/27)): it must not come back with it.
+
+Tests (`tests/physics/testMaster.cc`): every superoperator against $J\rho J^\dagger$ of its jump, and the right-hand side against the Lindblad equation with dense matrices, to rounding; the solution against the dense reference for a driven qubit, a thermal mode and the Jaynes–Cummings system with four jump operators, to $10^{-10}$; a resonantly driven qubit in the regime of the Mollow triplet against the closed solution of the Bloch equations, whose three rates $-\Gamma/2$ and $-3\Gamma/4 \pm i\sqrt{\Omega^2-\Gamma^2/16}$ are the positions and widths of the three lines; the steady state of the optical Bloch equations; thermal equilibrium; and the Bloch test, in which an ensemble of trajectories follows `Master` within its standard error.
 
 #### 4.4.3 QuantumJumpMonteCarlo.h
 
@@ -776,7 +783,6 @@ int main(int argc, const char* argv[])
 
 The complete list is the [issue tracker](https://github.com/WignerQuantumOptics/cppqed/issues), where every bug carries a severity label. The ones that change results or runs today:
 
-- **`Master.h` does not compile** — it uses the API removed in 2024 ([#26](https://github.com/WignerQuantumOptics/cppqed/issues/26)); see §4.4.2.
 - **`AutostopHandlerGeneric`** in `Trajectory.h`: uses `std::ranges::fill`, arithmetic, and `abs()` directly on `TDP` — assumes `TDP` is a homogeneous numeric range like `std::valarray<dcomp>`. Broken when `TDP` is a Hana tuple of labelled `slv_ns::_` values (the current representation). This is a half-finished update: the TDP type was upgraded from `std::valarray` to a labelled Hana tuple, but `AutostopHandlerGeneric` was not updated to match. Workaround: pass `observerNoOp` explicitly to `run()`. Fix: either make `AutostopHandlerGeneric` work with Hana tuples via `hana::for_each`, or flatten TDP to `std::valarray<double>` before passing to it.
 - **`quantumtrajectory::run` default observer**: the default argument `AH&& observer = trajectory::observerNoOp` is dead code — C++ template deduction does not consider default arguments, so `AH` cannot be deduced and the caller must always pass the observer explicitly. The default should be removed to avoid confusion.
 
@@ -818,7 +824,7 @@ A clean, comprehensive test suite is a prerequisite for both confident developme
 - **cppqed-multidiagonal** has its own Catch2 v3 suite: the arrays, the complex helpers, and the operator algebra against dense matrices. Its CI runs it in Debug and Release on GCC and Clang, with sanitizers and with a downstream consumer project.
 - **C++QED** (`tests/`, run by `ctest` and by CI):
   - `tests/unit/` (target `cppqedTests`, Catch2 v3): the Mode, Qbit and Spin operators against dense matrices; the non-Hermitian Hamiltonians of Mode and Qbit against their jump operators, thermal equilibrium of both along a trajectory, the normalization of the initial state, and the log of the jumps; the `Broadcaster` in a system of three subsystems and nested in another one, and that what it returns owns its leaf; the tolerances and the edge cases of the ODE engine, and a driven, damped oscillator followed to 1000 random instants; what the type system refuses, as `static_assert`s on the constraints (the axes of a `Broadcaster`, the rank of every term of a Hamiltonian, the number of indices of a view, the rank of what a trajectory is made from); that the `Pars` objects cannot be copied; the slice order, and slicing, broadcasting and `partialTrace` of views with an offset of their own; the framework headers compiled into two translation units, which catches non-inline definitions.
-  - `tests/regression/`: `jc_qjmc` against a stored reference trajectory; its continuation from the state file (a killed job resubmitted, a run stopped and continued compared bit for bit with one never stopped, and the cases in which a run must refuse to continue); that an unknown option stops the run; and which streaming mode `--dc`, `--Dt` and `--NDt` select.
+  - `tests/regression/`: `jc_qjmc` against a stored reference trajectory; its continuation from the state file (a killed job resubmitted, a run stopped and continued compared bit for bit with one never stopped, and the cases in which a run must refuse to continue), and the same for `jc_master`; that an unknown option stops the run; and which streaming mode `--dc`, `--Dt` and `--NDt` select.
 
   - `tests/physics/` (in the same binary, tag `[physics]`): physics against analytic results. Trajectories that are deterministic against closed formulas, to 1e-7: a driven, damped mode stays in a coherent state of amplitude $\alpha(t)$; Rabi oscillations of a qubit; the vacuum Rabi oscillation of the Jaynes–Cummings system at $2|g|\sqrt{n+1}$. Ensembles of trajectories against the master equation, to 5 standard errors: a strongly driven, decaying qubit (the regime of the Mollow triplet), a mode going to thermal equilibrium, and Jaynes–Cummings with drive, detunings and losses. The reference (`Physics.h`) integrates the master equation with dense matrices built from the definitions alone, so it shares nothing with the framework's operators, non-Hermitian Hamiltonians or Broadcasters.
 
@@ -828,6 +834,8 @@ A clean, comprehensive test suite is a prerequisite for both confident developme
     - A Hamiltonian that depends on time: a mode with a second drive at another frequency stays coherent, with a closed formula for its amplitude.
     - The linear regime: a weakly driven qubit obeys the equation of a driven, damped oscillator, and the Jaynes–Cummings system far from saturation that of two coupled ones.
     - The reference itself: the dense master equation takes a mode to the Bose–Einstein distribution.
+
+    The master equation (`testMaster.cc`, §4.4.2) and the Schrödinger equation of closed systems (Rabi oscillations, with the norm conserved) are tested against the same references and formulas.
 
     One property of truncated states sets the cutoffs of such tests: a truncated coherent state is an eigenstate of the truncated $a$ except for its top level, which a jump empties, and jumps in quick succession empty one more level each. The cutoff has to leave several levels above those that matter.
 
@@ -870,7 +878,6 @@ The full v2 architecture ports naturally to v3 for the higher layers. Beyond wha
 - **`run/`** and **`continue/`**: verify the trajectory driver, checkpointing, and continuation
 - **`expected/`** (full): trajectory output files compared via `numpy.allclose`; binary state files compared via a HDF5 reader once serialization is modernized
 - **`physics/`**: Mode, Qbit and Jaynes–Cummings are covered (§7.6.1). Still to come, with what v2 tested of each ([#103](https://github.com/WignerQuantumOptics/cppqed/issues/103)):
-  - Master: against the dense master equation of `tests/physics/Physics.h`, deterministically, and its trace and Hermiticity ([#29](https://github.com/WignerQuantumOptics/cppqed/issues/29))
   - Cavity Raman: a Λ atom far from resonance against the Jaynes–Cummings system it reduces to ([#101](https://github.com/WignerQuantumOptics/cppqed/issues/101))
   - Particle: wavepacket free propagation (exact vs Schrödinger picture agreement), mechanical oscillations in a lattice potential, and the two limits with a cavity: the field following a massive atom, and the atom in the cavity's lattice ([#63](https://github.com/WignerQuantumOptics/cppqed/issues/63))
 
@@ -999,7 +1006,7 @@ The main framework paper, citing Paper 1 for the `MultiDiagonal` component.
 | File | Description |
 |---|---|
 | `QuantumTrajectory.h` | Shared infrastructure: `initialTimeStep`, `TDP_DensityOperator` |
-| `Master.h` | Lindblad master equation on `DensityOperator`, reusing state-vector broadcast operations; does not compile at present (§4.4.2) |
+| `Master.h` | Lindblad master equation on `DensityOperator`, reusing state-vector broadcast operations (§4.4.2) |
 | `QuantumJumpMonteCarlo.h` | QJMC integrating and stepwise algorithms, `AverageTrajectories` specialization |
 
 ### 9.5 CPPQEDcore / quantumdynamics

@@ -9,8 +9,8 @@ is being finalized.
 - `#N` is a cppqed issue, `lib#N` a cppqed-multidiagonal issue.
 - Tracker: milestones M1–M6 as before, plus **M7 paper**; the paper's epic is #97.
 
-**Status, 2026-12-20:** Phase 0 is decided and Phase 1 is done. Phases 2 (the master equation) and 3 (the
-interaction picture) are next, in either order.
+**Status, 2026-12-25:** Phase 0 is decided, and Phases 1 and 2 (the master equation) are done. Phase 3 (the
+interaction picture) is next.
 
 There are no dates here. The order and the dependencies are fixed below; the pace is András's to set
 (the organization's *Target date* issue field can carry dates once he does).
@@ -143,13 +143,20 @@ and resubmitted gives the same output as an uninterrupted one. All three hold.
 
 ### Phase 2: The master equation (M2)
 
-1. #26: port `Master.h` to the `(ha, li, ev[, ex])` interface of the trajectories.
-2. #27, #28: the two known defects.
-3. #29: the Bloch test (Master, trajectory ensemble, analytic steady state). The ensemble side exists since
-   Phase 1: `tests/physics/` averages trajectories in memory and compares them with the master equation
-   with dense matrices, for a driven qubit among others. Master joins that comparison, deterministically.
+Done 2026-12-25.
 
-✔ The Bloch test passes. Trace and Hermiticity are tested. README and guide no longer call Master unusable.
+1. ~~#26: port `Master.h` to the `(ha, li, ev[, ex])` interface of the trajectories.~~ Ported to
+   `(ha, li, ev)`, without a propagator, like the trajectories (the propagator is Phase 3, #30). `Schrödinger.h`
+   as well. `examples/jc_master.cc` is the Jaynes–Cummings example under the master equation; it continues
+   from its state file bit for bit.
+2. ~~#27, #28: the two known defects.~~ With either put back, the tests fail.
+3. ~~#29: the Bloch test (Master, trajectory ensemble, analytic steady state).~~ Master agrees with the dense
+   reference of Phase 1 to 1e-10 for a driven qubit, a thermal mode and Jaynes–Cummings with four jump
+   operators; with the closed solution of the resonant Bloch equations in the regime of the Mollow triplet;
+   and with the analytic steady state. An ensemble of 2000 trajectories follows it within 2 standard errors.
+
+✔ The Bloch test passes. Trace and Hermiticity are tested: what each step leaves of the two defects is logged
+before it is removed, and is rounding. README and guide no longer call Master unusable. All three hold.
 
 ### Phase 3: The interaction picture (M3)
 
