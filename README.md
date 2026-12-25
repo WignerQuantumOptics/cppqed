@@ -36,7 +36,8 @@ If you are exploring a new system interactively, use QuTiP. If you are running t
 - **Multi-diagonal sparse operators.** The generators of quantum-optical dynamics (ladder, number, Kerr, two-photon drive, Jaynes–Cummings coupling) are multi-diagonal in the Fock basis; the unitaries they generate (displacement, squeezing) are not. `MultiDiagonal` is closed under composition, direct product, and Hermitian conjugation, with exact offset arithmetic.
 - **Unified trajectory driver.** A single `run()` function handles checkpointing, the continuation of a finished run, adaptive output density, and structured JSON logging. A killed job that is resubmitted goes on from its last saved state (`--sdf`); without one it stops with an error instead of starting over. (Not there yet: autostopping at steady state is broken.)
 - **QJMC ensemble parallelism.** The natural HTC model: submit N independent single-trajectory jobs; average in post-processing. `pcg64` provides provably independent parallel streams.
-- **Master equation.** Lindblad master equation on full density operators, using the same `H/i` convention and non-Hermitian picture as QJMC — state-vector operations are broadcast directly over density operator indices, so a system written for trajectories runs under the master equation unchanged (`examples/jc_master.cc`). It is tested against an independent integration with dense matrices, against closed formulas, and against ensembles of trajectories. For now it runs in the Schrödinger picture, as the trajectories do.
+- **Interaction picture with a continuous reset.** The free evolution of each subsystem, its detuning and its decay, is propagated exactly, and the ODE integrates only the terms that move quanta, with coefficients updated diagonal by diagonal. After every step the state is back in the Schrödinger picture, so the factors of a decaying propagator never accumulate. An explicit integrator's step is then no longer bound by the fastest free frequency of the truncated space, which grows with the cutoff. At equal accuracy, a driven mode takes the same number of right-hand-side evaluations at a cutoff of 32 as at 1024, where the Schrödinger picture takes 35 times more, and a mode that only decays takes hundreds of times fewer ([measurements](benchmarks/picture/README.md)). It is an option for each subsystem (`--picture`), because a small, strongly driven system can be cheaper in the Schrödinger picture, by up to 2.3 times in the same measurements.
+- **Master equation.** Lindblad master equation on full density operators, using the same `H/i` convention and non-Hermitian picture as QJMC — state-vector operations are broadcast directly over density operator indices, so a system written for trajectories runs under the master equation unchanged (`examples/jc_master.cc`), in the interaction picture as well. It is tested against an independent integration with dense matrices, against closed formulas, and against ensembles of trajectories.
 
 ---
 
@@ -109,16 +110,17 @@ int main(int argc, const char* argv[])
 
   Broadcaster<2,0> bQ{psi.extents};
   Broadcaster<2,1> bM{psi.extents};
-  auto [cutoffQ, haQ, liQ, evQ, descrQ] = qbit::make(pq);
-  auto [cutoffM, haM, liM, evM, descrM] = mode::make(pm);
+  // each Hamiltonian comes with the exact propagator in whose picture it is
+  auto [cutoffQ, haQ, liQ, evQ, exQ, descrQ] = qbit::make(pq);
+  auto [cutoffM, haM, liM, evM, exM, descrM] = mode::make(pm);
 
   auto ha = hana::make_tuple(bQ(haQ), bM(haM),
-                              jaynescummings::hamiltonian<0,1>(pm.cutoff, g));
+                              jaynescummings::hamiltonian<0,1>(pm.cutoff, g, exQ, exM));
   auto li = bQ(liQ);
   for (auto& l : bM(liM)) li.push_back(std::move(l));
 
   quantumtrajectory::run<qjmc::Algorithm::integrating, ODE_EngineBoost>(
-    ha, li, hana::make_tuple(bQ(evQ), bM(evM)),
+    ha, li, hana::make_tuple(bQ(evQ), bM(evM)), hana::make_tuple(bQ(exQ), bM(exM)),
     json::object{{"system","Jaynes-Cummings"},{"qubit",descrQ},{"mode",descrM},{"g",g}},
     std::move(psi), pt, trajectory::observerNoOp);
 }
@@ -132,7 +134,9 @@ Run it from bash as:
 
 `--Dt` streams at intervals of simulated time. Without it, the output comes after every tenth ODE step (`--dc`, denser where the dynamics is fast). The qubit's decay rate is `--gamma_mq`; `--help` lists all options, and an option it doesn't list stops the run.
 
-The same system under the master equation is `examples/jc_master.cc`. It differs in three lines: the parameters are `trajectory::Pars<master::Pars>`, the state is `DensityOperator<2>{psi}`, and the call is `quantumtrajectory::run<ODE_EngineBoost>(…)`. The density operator has the square of the state vector's size, so this is for small cutoffs:
+By default the run is in the interaction picture: the detunings and the decay of the two subsystems are propagated exactly, and the ODE integrates what is left, the drive and the coupling. `--pictureq` and `--picturem` choose for each subsystem between `IP`, `UIP` (only the detuning is propagated exactly) and `Sch` (the Schrödinger picture: the ODE integrates everything). The results are the same; the cost is not, see [Key features](#key-features). In dc mode the picture shows in how dense the output is, since that follows the steps of the ODE.
+
+The same system under the master equation is `examples/jc_master.cc`. It differs in three lines: the parameters are `trajectory::Pars<master::Pars>`, the state is `DensityOperator<2>{psi}`, and the call is `quantumtrajectory::run<ODE_EngineBoost>(…)`. Its default picture is `UIP`, which suits the master equation better. The density operator has the square of the state vector's size, so this is for small cutoffs:
 
 ```bash
 ./jc_master --T 20 --Dt 0.1 --o results/master.out --gamma_mq 0.1 --kappam 0.1 --cutoffm 20 --g 5.0 --etam 1.
@@ -198,7 +202,7 @@ Two papers are in preparation for *SciPost Physics Codebases*:
 
 ## Status
 
-C++QED v3 is under active development. The Jaynes-Cummings example runs as a quantum-jump trajectory (`jc_qjmc`) and under the master equation (`jc_master`). CI checks the trajectory against a stored reference, and both against analytic results and against each other. Not working yet: ensembles within one process, exact propagators (the interaction picture), and autostopping. v2's stepwise QJMC algorithm is not ported. Open items are tracked in the [issue tracker](https://github.com/WignerQuantumOptics/cppqed/issues) and described in the [Developer Guide](https://wignerquantumoptics.github.io/cppqed/) (§7).
+C++QED v3 is under active development. The Jaynes-Cummings example runs as a quantum-jump trajectory (`jc_qjmc`) and under the master equation (`jc_master`). CI checks the trajectory against a stored reference, and both against analytic results and against each other. Both run in the interaction picture or in the Schrödinger picture, with the same results. Not working yet: ensembles within one process, and autostopping. v2's stepwise QJMC algorithm is not ported. Open items are tracked in the [issue tracker](https://github.com/WignerQuantumOptics/cppqed/issues) and described in the [Developer Guide](https://wignerquantumoptics.github.io/cppqed/) (§7).
 
 ---
 

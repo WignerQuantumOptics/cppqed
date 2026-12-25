@@ -50,14 +50,16 @@ CPPQEDcore/
   quantumdata/        StateVector, DensityOperator, LazyDensityOperator (LDO)
   quantumoperator/    SparseMatrix (MultiDiagonal comes from the library)
   quantumtrajectory/  QuantumTrajectory.h, Master.h, QuantumJumpMonteCarlo.h, Schrödinger.h — header-only
-  quantumdynamics/    Hamiltonian, Liouvillian, ExactPropagator, ExpectationValues,
+  quantumdynamics/    Hamiltonian, Liouvillian, ExactPropagator, InteractionPicture, ExpectationValues,
                       Composite.h (Broadcaster); namespace quantumdynamics
 CPPQEDelements/
   subsystems/     Mode, Qbit, Spin
   interactions/   JaynesCummings.h
-examples/         jc_qjmc.cc, the reference executable, and jc_master.cc, the same system under the master
-                  equation (CMake builds every *.cc here; a new one needs CMake to be run again)
+examples/         jc_qjmc.cc, the reference executable; jc_master.cc, the same system under the master
+                  equation; mode_qjmc.cc, a single mode, the simplest one (CMake builds every *.cc here; a
+                  new one needs CMake to be run again)
 tests/            unit/ and physics/ (Catch2, one binary), regression/ (CTest, Python 3)
+benchmarks/       picture/: what the interaction picture brings end to end (#91): driver, raw results, tables
 ```
 
 The reference executable is `examples/jc_qjmc.cc`, target `jc_qjmc` (qubit on axis 0,
@@ -99,7 +101,9 @@ cmake --build build --target <executable>
 - **Functional, not OO.** Use free functions constrained by concepts, and no base-class
   hierarchies.
   - A SubSystem is not an object. `make(pars)` returns a plain tuple
-    `(cutoff, hamiltonian, liouvillian, expectationValues, descr)`.
+    `(cutoff, hamiltonian, liouvillian, expectationValues, exactPropagator, descr)`. The Hamiltonian is in
+    the picture of the propagator: the two belong together, and go to the trajectory together, as
+    `(ha, li, ev, ex)`.
 - **Views vs owners.** Views are passed by value; owners are move-only. Watch for
   dangling spans/iterators after moves and reallocations.
 - **The H/i convention.**
@@ -111,25 +115,59 @@ cmake --build build --target <executable>
     `z·n`, which is `κ n_th` on every level but the last; Qbit adds γ₊ on both levels.
     `tests/unit/testDissipation.cc` checks this for a subsystem's `make`: add new subsystems to it.
   - Three time-dependence levels: `H(psi,dpsidt)`, `H(t−t0,psi,dpsidt)` (interaction
-    picture), and `H(t,psi,dpsidt,t0)`.
+    picture), and `H(t,psi,dpsidt,t0)`. t0 is the instant at which the interaction picture coincided with
+    the Schrödinger picture: the end of the last step.
 - **Exact propagators.** These are per-subsystem diagonal propagators U that are **not
   necessarily unitary**. For Mode, `U = diag(1, e^{−zt}, …)` with
   `z = κ(2n_th+1) − iδ`.
   - `applyPropagator` *replaces* ψ by Uψ, whereas Hamiltonians *add*.
+  - `UnaryDiagonalPropagator` is defined by its `spectrum` λ: U(τ) = diag(e^{−λ_k τ}). The spectrum is
+    public, because interactions need it. Diagonality is part of the concept: the terms keep their
+    diagonals in the picture, and Master transforms ρ elementwise.
+  - The picture is chosen per subsystem, at run time (`--picture<mod>`, `Picture`): `IP` (the propagator
+    takes the whole main diagonal of H/i: frequencies and decay; the default, as in v2), `UIP` (the
+    frequencies only: a unitary U), `Sch` (nothing: no propagator). Whatever the picture, Hamiltonian and
+    propagator together are the same generator, each part of it exactly once (#58). The types don't depend
+    on the picture: in `Sch` the spectrum is empty and the term has no frequencies, at no cost.
+  - Which picture is cheaper depends on the system (`benchmarks/picture/`, #91; evaluations at equal
+    accuracy). In `Sch` the cost grows with the cutoff (an explicit step is bound by N|z|, populated or
+    not), in `IP` it doesn't: 35× fewer for a driven mode at a cutoff of 1024, hundreds of times for free
+    decay. A drive as strong as the detuning leaves the ODE as fast as before: nothing gained at a small
+    cutoff, and up to 2.3× more at a tight accuracy.
+  - The decay in the propagator helps a trajectory and hurts the master equation, where a stationary ρ
+    becomes `ρ_mn e^{(λ_m+λ_n*)τ}`: on resonance `IP` costs 2.2–2.6× more there, and never less than `UIP`.
+    So the default is `IP`, and an executable of the master equation asks for `UIP`
+    (`mode::Pars pm{op,"m","UIP"}`, as in `jc_master.cc`), which is what v2 did.
 - **Continuous interaction-picture reset.** This is numerically essential:
   - After every ODE step, the state is transformed back to the Schrödinger picture and
-    `t0 ← t`.
+    `t0 ← t`. All three trajectory types do this (QJMC, Master, Schrödinger).
   - Without the reset, the factors of the picture accumulate. The interaction-picture
     amplitudes are `ψ_I,n = e^{nzτ} ψ_n`, so across the Fock levels they spread like
     `e^{NκT}`, which is `e^{10000}` for N=100, κ=10, T=10. (An operator's matrix elements
     acquire only `e^{(m−n)zτ}`: that depends on the quanta moved, not on the cutoff.)
   - With it, the spread stays bounded by `e^{NκΔt}`. Never remove or defer the reset.
+- **The instant of a jump is searched for forward only.** A step that takes the norm below its threshold
+  has gone past the jump. The state from before the step is kept, and shorter steps are tried from it
+  (secant on the logarithm of the norm, kept in the bracket by bisection). Never evolve the state backward:
+  with a non-unitary U and a step Δ the errors of level n would be magnified by `e^{nκΔ}`, and in the
+  interaction picture nothing keeps Δ short (a mode that only decays takes one step to the next jump).
 - **The interaction picture belongs to the trajectory, not to operators.** Operators
   (MultiDiagonal) carry no frequencies.
   - v2's `dynamic_cast`-based picture-aware coupling (`expINKX(particle::Ptr, …)`) is
     deliberately not reproduced.
   - Where phase tabulation is needed, use a separate `(alpha, freqs)` MultiDiagonal pair
-    in the physics layer.
+    in the physics layer: `InteractionPictureTerm` (`InteractionPicture.h`), which writes α e^{fτ} over a
+    third operator when τ changes, and applies that. One exponential per diagonal where the frequency is
+    the same along it (a linear spectrum), one per element otherwise (Kerr, kinetic energy).
+  - `interactionPicture(term, spectra, shift)` makes the pair from a term of the Schrödinger picture and
+    the propagators' spectra, one per axis. `inPicture(H, picture)` splits the Hamiltonian of a subsystem.
+    A new subsystem or interaction uses these two; it writes no picture code of its own.
+  - An interaction lives in the picture of every subsystem it couples, so it takes their propagators
+    (`jaynescummings::hamiltonian<0,1>(cutoff, g, exQ, exM)`), and has no form without them.
+  - A term that the user writes by hand has to be in the picture as well: the 4-argument form gets t and
+    t0 for that (the test of the bichromatic drive shows how).
+  - The terms and propagators cache what they calculated for the last τ. One object must not be applied
+    from two threads at once: trajectories that run in parallel need a copy each.
 - **Master equation reuses state-vector code.** `Master` is built from the `(ha, li, ev)` of a trajectory.
   - It applies `H_eff/i` to every column of ρ as to a state vector, then `twoTimesRealPartOfSelf` (X + X†),
     to obtain the full Lindblad equation minus the recycling terms (`master::derivative`).
@@ -143,8 +181,12 @@ cmake --build build --target <executable>
   - What a step leaves of the two defects is logged before it is removed (`maxNonHermiticity`,
     `maxTraceDeviation` in the outro): rounding in a consistent system. Keep this record: the
     renormalization would otherwise hide a Hamiltonian or a superoperator that doesn't belong to the jumps.
-  - No exact propagator yet (#30, #57). When ρ → UρU† comes back (U on the columns, adjoint, U on the
-    columns), nothing follows it: v3's old code ended in a `conj(ρ)`, which conjugated the result (#27).
+  - In the interaction picture the superoperators stay those of the Schrödinger picture, like the jumps of
+    a trajectory (#30): ρ_I is taken there (ρ_ij u_i u_j*, with u = U·1), they are applied, and the result
+    is taken back. After a step, ρ ← UρU† the same way, elementwise. There is no `conj(ρ)` anywhere (#27).
+  - With a non-unitary U the trace of ρ is not an invariant of the equation the ODE engine integrates, so
+    `maxTraceDeviation` is at the engine's tolerance, not at rounding; and the factors span
+    `e^{±2NκΔt}`, so where 2NκΔt could approach 700 use `UIP`.
 - **LDO abstracts over the state type.** Expectation values take a
   `lazy_density_operator`, so the same functional works for a pure state, a mixed state,
   and an ensemble average.
@@ -163,8 +205,8 @@ cmake --build build --target <executable>
   - Slices come in memory order, first dummy axis fastest, so consecutive slices are
     adjacent in storage (#90). The other order cost every kernel 1.1–2.3×. Keep it,
     including in the submdspan rebuild (#78).
-  - ExactPropagators are not composed: each leaf contributes one, broadcast to the full
-    rank.
+  - The exact propagator of a composite is the Hana tuple of its subsystems' propagators, each lifted by
+    its Broadcaster, like the expectation values. A lifted propagator that does nothing is not applied.
 - **ODE engine.** After every step the state is checked to be finite, since Boost.Odeint accepts a step
   with NaN in it; FSAL steppers are refused at compile time, because the trajectories change the state
   between steps (jump, renormalization, picture reset) (#49).
@@ -181,6 +223,8 @@ cmake --build build --target <executable>
 - **run() is the production interface.**
   - Options: `--T`/`--NDt`, `--Dt`/`--dc`, `--o`, `--sdf`, `--initialFileName`,
     `--streamSwitch`, `--precision`.
+  - In dc mode the output is as dense as the steps of the ODE engine, and those depend on the picture: in
+    the interaction picture a system with little left to the ODE takes few steps, and streams few lines.
   - The default is dc mode (`--dc 10`). `--Dt` or `--NDt` on the command line selects Dt mode; with a
     nonzero `--dc` as well, the run stops (#45, `trajectory::Pars::streamingSteps`). In NDt mode the
     intervals count from the start of the trajectory, so resubmitting the same command is idempotent (#47).
@@ -202,18 +246,14 @@ cmake --build build --target <executable>
 
 ## Current state and known problems
 
-**The master equation works** (Phase 2, 2026-12-25): `Master.h` is ported to `(ha, li, ev)`, the two known
-defects are fixed (#27, #28), and it is verified against the dense reference, closed formulas and ensembles
-(`tests/physics/testMaster.cc`). `Schrödinger.h` is ported as well. Both run in the Schrödinger picture only,
-like the trajectories: Master with a non-unitary U is #30.
+**The interaction picture works** (Phase 3, 2026-12-25), for Mode, Qbit and the Jaynes–Cummings coupling, in
+quantum-jump trajectories, the master equation and the Schrödinger equation, and every physics test runs in
+all three pictures. **The master equation works** (Phase 2): verified against the dense reference, closed
+formulas and ensembles (`tests/physics/testMaster.cc`).
 
-Other known problems:
-- `UnaryDiagonalPropagator` operator bodies are unimplemented. This is the highest
-  priority, because it blocks exact propagation for Qbit (`propagator()` is defined in
-  Qbit.cc, but `qbit::make` doesn't use it yet), Mode (where
-  `propagator()` needs reinstating), and the future MDoF subsystem.
-- QJMC `stepwise` is broken (stale `q.ex`/`q.qsd` references) and is **not ported to v3** (decided
-  2026-12-19). Its path is to be removed before the release (#58). Don't reinstate it.
+Known problems:
+- The stepwise QJMC algorithm of v2 is **not ported to v3** (decided 2026-12-19); its path is removed (#58).
+  Don't reinstate it. `qjmc::Algorithm` has one value.
 - `makeEnsemble` is commented out, so ensemble runs are disabled.
 - Autostop is **broken**: `AutostopHandlerGeneric` assumes a numeric TDP, but TDPs are
   labelled Hana tuples.
@@ -234,7 +274,7 @@ The target is the C++QED paper (SciPost Physics Codebases, after the cppqed-mult
 2026-12-19), the phases and their checkpoints; milestone M7 and epic #97 hold what the paper needs beyond M1–M6. Keep it
 current when a phase or a decision closes.
 
-1. Interaction-picture propagators through Mode, Qbit, and MDoF.
+1. ~~Interaction-picture propagators through Mode, Qbit~~ (done 2026-12-25), and MDoF.
 2. Motional degree of freedom (v2 `Particle`/`ParticleCavity`).
    - Momentum-space representation, `Spatial` grids.
    - The kinetic propagator `exp(−i ω_rec k_j² τ)` becomes a `UnaryDiagonalPropagator`.
@@ -278,6 +318,11 @@ Later or under discussion, so **don't start these unasked**:
     passes by compiling (#103, #104): the number of indices of a view, the rank of every term of a
     Hamiltonian, the axes of a Broadcaster and the rank of what it lifts, the rank of what a trajectory is
     made from. A new constraint that users can run into gets its assert here.
+  - `testInteractionPicture.cc`: the exact propagator forward and backward, alone and lifted; a term in the
+    picture against U(−τ) A U(τ) with dense matrices, for a linear and a quadratic spectrum, on one axis and
+    on two; the split of Mode's and Qbit's Hamiltonian in each picture, each part exactly once (#57, #98);
+    and the instant of a jump against −ln(r)/(2κ) (the first random number r from a twin engine), found
+    forward only. A new subsystem goes into the test of the split.
   - `testPars.cc`: `Pars` structs can't be copied or moved, and parsing writes into them (#50)
   - `testTrajectory.cc`: a log through an archive and back, bit for bit (#95); the multiples of Dt (#96)
   - `testHeaders.cc`, compiled twice as two translation units, so a non-inline
@@ -291,12 +336,17 @@ Later or under discussion, so **don't start these unasked**:
   an executable gets this test. `unknownOptions.py` checks that a misspelt option or a stray
   argument stops the run (#44), and `runControl.py` which streaming mode the options select (#45), the
   digits of `--streamSwitch` (#46), and that every jump is logged underway (#41). A refused run is expected
-  to exit with code 1 (#102).
+  to exit with code 1 (#102). `pictures.py` runs an executable in the pictures, also mixed among the
+  subsystems, and compares what is streamed and the jumps with the Schrödinger picture, to 1e-7; it runs
+  for `jc_qjmc` and `jc_master`.
 - Findings ledger: new findings get a GitHub issue; cite `#N` in the test name and the
   commit message. `[!mayfail]` marks a test that documents an open issue, and goes when
   the fix lands.
 
 - `tests/physics/` (in the same binary, tag `[physics]`; #52): physics against analytic results.
+  - **In every picture.** The deterministic tests loop over `pictures` (`Physics.h`), the composite ones also
+    with the subsystems in different pictures: the picture is numerics, and must not show in a result. A
+    new test of a system does the same. The ensemble tests run in the default picture, the qubit one in all.
   - A trajectory that is deterministic is compared with a closed formula, to 1e-7: a driven, damped mode
     stays coherent; Rabi oscillations; the vacuum Rabi oscillation at 2|g|√(n+1).
   - An ensemble of trajectories is compared with the master equation, to 5 standard errors: a strongly
@@ -304,9 +354,11 @@ Later or under discussion, so **don't start these unasked**:
     Jaynes–Cummings with drive, detunings and four jump operators.
   - Taken over from v2's suites (#103, which lists what waits for later phases), all deterministic:
     - `testComposites.cc`: subsystems without coupling evolve as each does alone, at rank 2, 3 and 4; and a
-      composite as matrices: its H/i, jumps and rates against −iH − ½ΣJ†J and J of Kronecker products
-      (`matrixOfHamiltonian`, `matrixOfJump`, `onAxis`), to 1e-13, with couplings lifted over two axes that
-      are adjacent, apart, or in descending order
+      composite as matrices: Hamiltonian and propagator together against −iH − ½ΣJ†J of Kronecker products
+      (`checkPicture`: at the instant where the pictures coincide, and as U⁻¹(K−F)U at other times, also
+      negative ones), jumps and rates against J (`matrixOfHamiltonian`, `matrixOfJump`, `onAxis`,
+      `freeGenerator`, `factorsOf`), to 1e-13, with couplings lifted over two axes that are adjacent, apart,
+      or in descending order
     - a Hamiltonian that depends on time (a mode with a second drive at another frequency); the linear regime
       (a weakly driven qubit as a damped oscillator, Jaynes–Cummings as two coupled ones, `linearRelaxation`);
       the reference itself against the Bose–Einstein distribution
@@ -323,8 +375,11 @@ Later or under discussion, so **don't start these unasked**:
     dense reference for the three systems of the ensemble tests, to 1e-7 (measured 1e-10); a resonantly
     driven qubit in the regime of the Mollow triplet against the closed solution of the Bloch equations;
     the steady state of the optical Bloch equations; thermal equilibrium; the Bloch test (Master, an
-    ensemble, the analytic steady state); and the logged defects of ρ at rounding. A new subsystem's
-    superoperators go into the first of these.
+    ensemble, the analytic steady state); and the logged defects of ρ (rounding, or the engine's tolerance
+    with a non-unitary propagator). The right-hand side in the interaction picture is checked against
+    U⁻¹[L(ρ) − Fρ − ρF†]U⁻† (#30). A new subsystem's superoperators go into the first of these.
+  - An ensemble of a mode that only decays, in the interaction picture, where nothing is left to the ODE and
+    a step runs far past the next jump: the test of the forward-only search for the jump.
   - The Schrödinger equation: Rabi oscillations of closed systems, with the norm conserved.
   - Still to come, with the phases they need: cavity Raman with the multilevel system (#101); the two
     limits of an atom moving in a cavity (#63).

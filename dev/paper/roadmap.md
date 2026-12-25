@@ -9,8 +9,9 @@ is being finalized.
 - `#N` is a cppqed issue, `lib#N` a cppqed-multidiagonal issue.
 - Tracker: milestones M1–M6 as before, plus **M7 paper**; the paper's epic is #97.
 
-**Status, 2026-12-25:** Phase 0 is decided, and Phases 1 and 2 (the master equation) are done. Phase 3 (the
-interaction picture) is next.
+**Status, 2026-12-25:** Phase 0 is decided, and Phases 1, 2 (the master equation) and 3 (the interaction
+picture) are done, except for the wall times of #91, which need the reference machine [A]. Phases 4
+(ensembles and autostop) and 5 (the motional degree of freedom) are next; 5 is on the longest chain.
 
 There are no dates here. The order and the dependencies are fixed below; the pace is András's to set
 (the organization's *Target date* issue field can carry dates once he does).
@@ -160,16 +161,37 @@ before it is removed, and is rounding. README and guide no longer call Master un
 
 ### Phase 3: The interaction picture (M3)
 
-1. #57: the `UnaryDiagonalPropagator` bodies, a composite carrying several propagators, the trajectory's hook,
-   the reset after every step.
-2. #98: the picture form of the Hamiltonian terms, as `(coefficients, frequencies)` pairs. This was not in
-   the tracker: #57 covers the propagators, not the terms left in the ODE.
-3. #30: Master with a non-unitary U (the picture factors in the superoperators, or the unitary part only).
-4. #91: what the picture brings end to end, in steps, evaluations and run time at fixed accuracy. This is the
-   evidence for the paper's claim that the method is numerically essential.
+Done 2026-12-25, except the wall times of #91.
 
-✔ `jc_qjmc` with and without the picture agrees within the ODE tolerance. The results of #91 are in the
-repository.
+1. ~~#57: the `UnaryDiagonalPropagator` bodies, a composite carrying several propagators, the trajectory's
+   hook, the reset after every step.~~ A propagator is defined by its spectrum; a composite has the Hana
+   tuple of its subsystems' propagators, each lifted by its Broadcaster; all three trajectory types apply it
+   and reset the picture after every step. A subsystem's `make` returns the propagator with the Hamiltonian
+   that is in its picture, and the picture is an option of each subsystem (`IP`, `UIP`, `Sch`).
+   - The trajectory's search for the instant of a jump had to change: with a propagator that is not unitary
+     it can only go forward in time, from the state before the step.
+   - The stepwise algorithm is removed with this (#58, D5): its code shared the signature that changed.
+2. ~~#98: the picture form of the Hamiltonian terms, as `(coefficients, frequencies)` pairs.~~
+   `InteractionPictureTerm`, made from a term of the Schrödinger picture and the spectra by one generic
+   function, for linear and other spectra. Mode, Qbit and the Jaynes–Cummings coupling use it.
+3. ~~#30: Master with a non-unitary U.~~ Neither of the two options: the superoperators stay those of the
+   Schrödinger picture, and Master takes ρ there and back around them, elementwise, since U is diagonal. So a
+   subsystem writes its superoperators once, as it writes its jumps.
+4. #91: what the picture brings end to end, at equal accuracy (`benchmarks/picture/`). Steps and evaluations
+   of the right-hand side are measured; wall times, and with them the cost of an evaluation in each picture,
+   need a session on the reference machine [A].
+   - In the Schrödinger picture the cost grows with the cutoff, in the interaction picture it doesn't: a
+     driven mode takes 35 times fewer evaluations at a cutoff of 1024, a mode that only decays hundreds of
+     times fewer, a far-detuned Jaynes–Cummings system up to 8 times.
+   - It is not always a gain. A small system driven as strongly as it is detuned costs up to 2.3 times more
+     in the interaction picture at a tight accuracy; and under the master equation the decay in the
+     propagator costs 2.2 to 2.6 times more on resonance, so there the default is the unitary part. **For
+     the paper:** "numerically essential" holds for large cutoffs and for decay, the regime the framework is
+     for, and the manuscript should say where it doesn't hold. The picture is an option for that reason.
+
+✔ `jc_qjmc` with and without the picture agrees within the ODE tolerance: to 5e-9 at a tolerance of 1e-10,
+with the same jumps, and `jc_master` to 9e-12 (`tests/regression/pictures.py`, in CI). The results of #91 are
+in the repository, without wall times.
 
 ### Phase 4: Ensembles and autostop (M4)
 
@@ -204,8 +226,8 @@ cavity.
 ### Phase 7: Freeze and release (M6, M7)
 
 1. The renames of D6 (#73, #70, and what lib#33 changes on C++QED's side). Pin a released cppqed-multidiagonal.
-2. #54 (dead v2 code), #58 (the stepwise algorithm removed, D5), #62 (each stub implemented or removed), #55,
-   #61.
+2. #54 (dead v2 code), #62 (each stub implemented or removed), #55, #61. (#58, the stepwise algorithm, went
+   in Phase 3.)
 3. Documentation (#64): installing and running, tried on a clean machine; tutorials; the API. README's
    Status section and the guide's §7 rewritten to what is true then.
 4. The release (#100): 3.1.0 (D7), tag `v3.1.0`, `CITATION.cff`.
