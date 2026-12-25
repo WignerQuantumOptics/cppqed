@@ -45,8 +45,12 @@ auto own(S&& s)
  *
  * A lifted descriptor holds its own copy of what it is made from (#37), so it may outlive both the leaf and the
  * Broadcaster.
+ *
+ * The axes are checked where the type is named (#104): at least one, fewer than the rank, since otherwise there is
+ * nothing to broadcast over, each below the rank, and none twice.
  */
-template <size_t RANK, size_t ... ra> requires ( sizeof...(ra) < RANK )
+template <size_t RANK, size_t ... ra>
+requires ( sizeof...(ra) > 0 && sizeof...(ra) < RANK && slice_iterator::consistent<cppqedutils::retainedAxes<ra...>,RANK> )
 struct Broadcaster
 {
   static constexpr std::array retainedAxes{ra...};
