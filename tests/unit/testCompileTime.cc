@@ -1,5 +1,5 @@
 // Copyright András Vukics 2026. Distributed under the Boost Software License, Version 1.0. (See accompanying file LICENSE.txt)
-// What the type system refuses (#103, #104). v2 tested this with programs that had to fail to compile
+// What the type system refuses (#103, #104, #57). v2 tested this with programs that had to fail to compile
 // (Testing/compilefail: an inconsistent composite, a wrong number of subscripts). Here each misuse is a static_assert
 // on the constraint that refuses it, so this file passes by compiling, and names the misuse that got through if it doesn’t.
 #include "Composite.h"
@@ -42,7 +42,14 @@ static_assert(std::same_as<decltype(std::declval<StateVector<1>>() % std::declva
 
 using ModeH=decltype(mode::hamiltonian(1,dcomp{},0.,dcomp{}));
 using QbitH=decltype(qbit::fullH(dcomp{},dcomp{}));
-using CouplingH=decltype(jaynescummings::hamiltonian<0,1>(1,dcomp{}));
+using CouplingH=decltype(jaynescummings::hamiltonian<0,1>(1,dcomp{},UnaryDiagonalPropagator{},UnaryDiagonalPropagator{}));
+
+// the forms that the subsystems return, in a picture, are Hamiltonians of the same rank
+static_assert( hamiltonian<InteractionPictureTerm<1>,1>);
+static_assert(!hamiltonian<InteractionPictureTerm<1>,2>);
+static_assert( hamiltonian<InteractionPictureTerm<2>,2>);
+static_assert( hamiltonian<qbit::Hamiltonian,1>);
+static_assert(!hamiltonian<qbit::Hamiltonian,2>);
 
 static_assert( hamiltonian<ModeH,1>);
 static_assert(!hamiltonian<ModeH,2>);
@@ -106,15 +113,39 @@ static_assert( lifts<Broadcaster<2,1>,ModeEV>);
 static_assert(!lifts<Broadcaster<3,0,1>,ModeEV>);
 
 
-// ─── A trajectory exists only for a Hamiltonian and expectation values of its rank ───────────────────────────────────
+// ─── An exact propagator has the rank of the system, and so has every propagator of a composite ──────────────────────
 
-template <size_t RANK, typename HA, typename EV>
-concept trajectory_exists = requires { typename QuantumJumpMonteCarlo<qjmc::Algorithm::integrating,RANK,HA,EV,ODE_EngineBoost<StorageType>,pcg64>; };
+using NoPropagator=decltype(exact_propagator_ns::noOp);
+using LiftedPropagator=decltype(std::declval<Broadcaster<2,1>>()(UnaryDiagonalPropagator{}));
+
+static_assert( exact_propagator<UnaryDiagonalPropagator,1>);
+static_assert(!exact_propagator<UnaryDiagonalPropagator,2>);
+static_assert( exact_propagator<NoPropagator,1> && exact_propagator<NoPropagator,3>);
+static_assert( exact_propagator<LiftedPropagator,2>);
+static_assert(!exact_propagator<LiftedPropagator,1>);
+static_assert( exact_propagator<hana::tuple<LiftedPropagator,LiftedPropagator>,2>);
+static_assert(!exact_propagator<hana::tuple<LiftedPropagator,UnaryDiagonalPropagator>,2>);
+
+// a Hamiltonian is not a propagator, and the other way round: the Broadcaster tells them apart
+static_assert(!exact_propagator<ModeH,1> && !exact_propagator<InteractionPictureTerm<1>,1> && !exact_propagator<qbit::Hamiltonian,1>);
+static_assert(!hamiltonian<UnaryDiagonalPropagator,1> && !expectation_values<UnaryDiagonalPropagator,1>);
+
+static_assert( lifts<Broadcaster<3,2>,UnaryDiagonalPropagator>);
+static_assert(!lifts<Broadcaster<3,0,2>,UnaryDiagonalPropagator>);
+
+
+// ─── A trajectory exists only for a Hamiltonian, expectation values and a propagator of its rank ─────────────────────
+
+template <size_t RANK, typename HA, typename EV, typename EX=NoPropagator>
+concept trajectory_exists = requires { typename QuantumJumpMonteCarlo<qjmc::Algorithm::integrating,RANK,HA,EV,EX,ODE_EngineBoost<StorageType>,pcg64>; };
 
 static_assert( trajectory_exists<1,ModeH,ModeEV>);
 static_assert(!trajectory_exists<2,ModeH,ModeEV>);
 static_assert(!trajectory_exists<2,CouplingH,ModeEV>);
 static_assert(!trajectory_exists<1,CouplingH,ModeEV>);
 static_assert( trajectory_exists<2,hana::tuple<CouplingH,CouplingH>,hana::tuple<>>);
+static_assert( trajectory_exists<1,ModeH,ModeEV,UnaryDiagonalPropagator>);
+static_assert(!trajectory_exists<2,hana::tuple<CouplingH,CouplingH>,hana::tuple<>,UnaryDiagonalPropagator>);
+static_assert( trajectory_exists<2,hana::tuple<CouplingH,CouplingH>,hana::tuple<>,hana::tuple<LiftedPropagator,LiftedPropagator>>);
 
 } // anonymous

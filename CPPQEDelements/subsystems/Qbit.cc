@@ -7,12 +7,6 @@ using namespace cppqedutils; using namespace quantumdynamics;
 namespace md = ::quantumoperator::multidiagonal;
 
 
-UnaryDiagonalPropagator<> qbit::propagator(dcomp z)
-{
-  return {"diagonalPropagator", 2 , [=] (double t, auto& d) {d[0]=1; d[1]=exp(-z*t);} };
-}
-
-
 TimeIndependentJump<1> qbit::sigmaJump(double gamma_m) { return [=] (StateVectorView<1> psi) {psi(0)=sqrt(2.*gamma_m)*psi(1); psi(1)=0;}; }
 
 TimeIndependentJump<1> qbit::sigmaPlusJump(double gamma_p) { return [=] (StateVectorView<1> psi) {psi(1)=sqrt(2.*gamma_p)*psi(0); psi(0)=0;}; }

@@ -5,6 +5,7 @@
 /// framework’s operators, of its non-Hermitian Hamiltonians and of its composition.
 #pragma once
 
+#include "InteractionPicture.h"
 #include "Master.h"
 #include "QuantumJumpMonteCarlo.h"
 #include "Schrödinger.h"
@@ -52,10 +53,11 @@ struct Sampled
 };
 
 
+/// `ex` is the exact propagator in whose picture `ha` is, here and below
 template <size_t RANK>
-Sampled sample(const auto& ha, const Liouvillian<RANK>& li, const auto& ev, StateVector<RANK> psi, const Run& r)
+Sampled sample(const auto& ha, const Liouvillian<RANK>& li, const auto& ev, const auto& ex, StateVector<RANK> psi, const Run& r)
 {
-  auto traj{qjmc::make<qjmc::Algorithm::integrating,ODE_EngineBoost>(ha,li,ev,json::object{},std::move(psi),r.p)};
+  auto traj{qjmc::make<qjmc::Algorithm::integrating,ODE_EngineBoost>(ha,li,ev,ex,json::object{},std::move(psi),r.p)};
   Sampled res;
   for (const auto& [t,dtDid,tdp] : run(traj,r.p,trajectory::observerNoOp,false,true)) {
     res.times.push_back(t);
@@ -77,14 +79,14 @@ struct Averaged
 
 /// Trajectories with the stream ordinals 1 … nTraj of the random number generator, one after the other
 template <size_t RANK>
-Averaged ensemble(const auto& ha, const Liouvillian<RANK>& li, const auto& ev, const StateVector<RANK>& psi, Run& r, size_t nTraj)
+Averaged ensemble(const auto& ha, const Liouvillian<RANK>& li, const auto& ev, const auto& ex, const StateVector<RANK>& psi, Run& r, size_t nTraj)
 {
   Averaged res;
   std::vector<std::vector<double>> sumSqr;
 
   for (size_t i=0; i<nTraj; ++i) {
     r.p.prngStream=i+1;
-    const Sampled s{sample<RANK>(ha,li,ev,StateVector<RANK>{copy(psi)},r)};
+    const Sampled s{sample<RANK>(ha,li,ev,ex,StateVector<RANK>{copy(psi)},r)};
     if (!i) {
       res.times=s.times;
       res.mean.assign(s.values.size(),std::vector<double>(s.values.front().size(),0.));
@@ -218,7 +220,14 @@ CMatrix matrixOf(Extents<RANK> extents, const auto& map)
   return res;
 }
 
-/// The matrix that a Hamiltonian adds to dψ/dt: H/i, which for a non-Hermitian one is −iH − ½ΣJ†J
+/// The three pictures, for tests that run in each
+inline constexpr std::array pictures{Picture::interaction,Picture::unitaryInteraction,Picture::schrödinger};
+
+/// The name of a picture as a parameter, for what a failing test prints
+inline std::string pictureName(Picture p) {return p==Picture::interaction ? "IP" : p==Picture::unitaryInteraction ? "UIP" : "Sch";}
+
+/// The matrix that a Hamiltonian adds to dψ/dt at the time t since the instant at which its picture coincided with the
+/// Schrödinger picture. In the Schrödinger picture this is H/i, which for a non-Hermitian one is −iH − ½ΣJ†J
 template <size_t RANK>
 CMatrix matrixOfHamiltonian(Extents<RANK> extents, const auto& ha, double t=0.)
 {
@@ -237,6 +246,29 @@ CMatrix matrixOfJump(Extents<RANK> extents, const Lindblad<RANK>& l, double t=0.
 
 /// The largest element of a matrix in absolute value
 inline double largest(const CMatrix& m) {return m.cwiseAbs().maxCoeff();}
+
+/// The factors by which an exact propagator multiplies the amplitudes over the time t: the diagonal of U(t)
+template <size_t RANK>
+CVector factorsOf(Extents<RANK> extents, const auto& ex, double t)
+{
+  StateVector<RANK> ones{extents,multiarray::zeroInit<dcomp>};
+  for (dcomp& v : ones.dataStorage()) v=1.;
+  applyPropagator<RANK>(ex,t,ones.mutableView(),0.);
+  return amplitudes(ones);
+}
+
+/// What the free evolutions of the given spectra, one for each axis (empty: none), add to dψ/dt: −λ on the diagonal
+inline CMatrix freeGenerator(const std::vector<size_t>& dims, const std::vector<Spectrum>& spectra)
+{
+  size_t dim=1; for (size_t d : dims) dim*=d;
+  CMatrix res{CMatrix::Zero(dim,dim)};
+  for (size_t axis=0; axis<dims.size(); ++axis) if (!spectra[axis].empty()) {
+    CMatrix lambda{CMatrix::Zero(dims[axis],dims[axis])};
+    for (size_t k=0; k<dims[axis]; ++k) lambda(k,k)=spectra[axis][k];
+    res-=onAxis(dims,axis,lambda);
+  }
+  return res;
+}
 
 
 /// A density operator as a matrix: the row index, like the column index, has the index of axis 0 as its fast one
@@ -286,9 +318,9 @@ struct Integrated
 };
 
 template <size_t RANK>
-Integrated integrate(const auto& ha, const Liouvillian<RANK>& li, const auto& ev, DensityOperator<RANK> rho, const DeterministicRun& r)
+Integrated integrate(const auto& ha, const Liouvillian<RANK>& li, const auto& ev, const auto& ex, DensityOperator<RANK> rho, const DeterministicRun& r)
 {
-  auto traj{master::make<ODE_EngineBoost>(ha,li,ev,json::object{},std::move(rho),r.p)};
+  auto traj{master::make<ODE_EngineBoost>(ha,li,ev,ex,json::object{},std::move(rho),r.p)};
   Integrated res;
   for (const auto& [t,dtDid,tdp] : run(traj,r.p,trajectory::observerNoOp,false,true)) {
     res.times.push_back(t);
@@ -310,9 +342,9 @@ struct Evolved
 };
 
 template <size_t RANK>
-Evolved evolveClosed(const auto& ha, const auto& ev, StateVector<RANK> psi, const DeterministicRun& r)
+Evolved evolveClosed(const auto& ha, const auto& ev, const auto& ex, StateVector<RANK> psi, const DeterministicRun& r)
 {
-  auto traj{schrödinger::make<ODE_EngineBoost>(ha,ev,json::object{},std::move(psi),r.p)};
+  auto traj{schrödinger::make<ODE_EngineBoost>(ha,ev,ex,json::object{},std::move(psi),r.p)};
   Evolved res;
   for (const auto& [t,dtDid,tdp] : run(traj,r.p,trajectory::observerNoOp,false,true)) {
     res.times.push_back(t);

@@ -1,6 +1,7 @@
 // Copyright András Vukics 2006–2023. Distributed under the Boost Software License, Version 1.0. (See accompanying file LICENSE.txt)
 #pragma once
 
+#include "ExactPropagator.h"
 #include "ExpectationValues.h"
 #include "Hamiltonian.h"
 
@@ -18,12 +19,18 @@ using namespace quantumdynamics;
 using EntanglementMeasuresSwitch = std::bitset<3>;
 
   
+/// A tenth of the inverse of the largest frequency of what is left to the ODE engine
+/**
+ * In the interaction picture that is the Hamiltonian without what the exact propagator takes. If nothing is left
+ * (a system that only decays, in the interaction picture), any step will do, and the first one tried is 1.
+ */
 template <size_t RANK>
 double initialTimeStep(const hamiltonian<RANK> auto& h, Dimensions<RANK> d)
 {
   StateVector<RANK> dpsidt{d,zeroInit}, psi{d,noInit}; for (dcomp& v : psi.mutableView().dataView) v=1.;
   applyHamiltonian(h,0.,psi,dpsidt.mutableView(),0.);
-  return .1/std::ranges::max(dpsidt.dataView | std::views::transform( [] (dcomp v) {return abs(v);} ) ) ; // tenth of the inverse of the largest frequency
+  const double largest=std::ranges::max(dpsidt.dataView | std::views::transform( [] (dcomp v) {return abs(v);} ) );
+  return largest>0 ? .1/largest : 1.;
 }
 
 

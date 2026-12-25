@@ -49,16 +49,20 @@ int main(int argc, const char* argv[])
 
   // ─── Unpack subsystem descriptors ─────────────────────────────────────
 
-  auto [cutoffQ, haQ, liQ, evQ, descrQ] = qbit::make(pq);
-  auto [cutoffM, haM, liM, evM, descrM] = mode::make(pm);
+  // each Hamiltonian comes with the exact propagator in whose picture it is (--pictureq, --picturem)
+
+  auto [cutoffQ, haQ, liQ, evQ, exQ, descrQ] = qbit::make(pq);
+  auto [cutoffM, haM, liM, evM, exM, descrM] = mode::make(pm);
 
   // ─── Compose ──────────────────────────────────────────────────────────
 
   auto ha = hana::make_tuple(
     bQ(haQ),
     bM(haM),
-    jaynescummings::hamiltonian<0,1>(pm.cutoff, g)
+    jaynescummings::hamiltonian<0,1>(pm.cutoff, g, exQ, exM)  // the coupling is in the picture of both
   );
+
+  auto ex = hana::make_tuple( bQ(exQ), bM(exM) );
 
   auto li = bQ(liQ);
   for (auto& l : bM(liM)) li.push_back(std::move(l));
@@ -74,6 +78,6 @@ int main(int argc, const char* argv[])
 
   // ─── Run ──────────────────────────────────────────────────────────────
 
-  quantumtrajectory::run<qjmc::Algorithm::integrating, ODE_EngineBoost>( ha, li, ev, descr, std::move(psi), pt, trajectory::observerNoOp );
+  quantumtrajectory::run<qjmc::Algorithm::integrating, ODE_EngineBoost>( ha, li, ev, ex, descr, std::move(psi), pt, trajectory::observerNoOp );
 
 }

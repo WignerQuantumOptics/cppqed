@@ -16,7 +16,7 @@ target_compile_definitions(cppqedTestsHeadersCopy PRIVATE ODR_COPY="2")
 target_link_libraries(cppqedTestsHeadersCopy PRIVATE CPPQED::CPPQEDelements Catch2::Catch2)
 
 add_executable(cppqedTests unit/testOperators.cc unit/testSlicing.cc unit/testComposite.cc unit/testDissipation.cc unit/testODE.cc unit/testPars.cc unit/testTrajectory.cc
-                           unit/testRandom.cc unit/testCompileTime.cc physics/testPhysics.cc physics/testComposites.cc physics/testMaster.cc
+                           unit/testRandom.cc unit/testCompileTime.cc unit/testInteractionPicture.cc physics/testPhysics.cc physics/testComposites.cc physics/testMaster.cc
                            unit/testHeaders.cc
                            $<TARGET_OBJECTS:cppqedTestsHeadersCopy>)
 target_link_libraries(cppqedTests PRIVATE CPPQED::CPPQEDelements Catch2::Catch2WithMain)
@@ -48,6 +48,12 @@ if(Python3_Interpreter_FOUND)
   # The master equation continues from its state file as a trajectory does, bit for bit (#26)
   add_test(NAME jc_master_continuation
            COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/regression/continuation.py $<TARGET_FILE:jc_master> --cutoffm 8)
+  # The picture must not show in the results: the executables in the interaction picture, its unitary part, the
+  # Schrödinger picture, and mixed (#57, #98, #30)
+  add_test(NAME jc_qjmc_pictures
+           COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/regression/pictures.py $<TARGET_FILE:jc_qjmc>)
+  add_test(NAME jc_master_pictures
+           COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/regression/pictures.py $<TARGET_FILE:jc_master> --cutoffm 8 --etam 1)
 else()
   message(WARNING "Python 3 not found: regression tests disabled")
 endif()

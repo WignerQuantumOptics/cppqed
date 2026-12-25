@@ -3,6 +3,7 @@
 #pragma once
 
 #include "ExpectationValues.h"
+#include "InteractionPicture.h"
 #include "Liouvillian.h"
 
 #include <multidiagonal/MultiDiagonal.h>
@@ -35,7 +36,45 @@ inline auto fullH(dcomp z, dcomp eta, double gamma_p=0) { return [diag=diagonalH
 // ::cppqedutils::LogTree label(decltype(fullH(dcomp{},dcomp{}))) { return {"fullH"}; }
 
 
-UnaryDiagonalPropagator<> propagator(dcomp z);
+/// The Hamiltonian of the qubit in a picture, as H/i: what `fullH` is in the Schrödinger picture
+/**
+ * With the exact propagator U(τ) = diag(e^{−λ₀τ}, e^{−λ₁τ}), the ODE keeps −z₀ and −z₁ of the diagonal, and the drive
+ * between the two levels gets e^{±(λ₁−λ₀)τ}. Being two by two, this is written out by hand instead of going through
+ * InteractionPictureTerm; the two factors are calculated when τ changes, as there.
+ */
+struct Hamiltonian
+{
+  Hamiltonian(dcomp z0, dcomp z1, dcomp eta, dcomp zI) : z0_{z0}, z1_{z1}, eta_{eta}, zI_{zI}, up_{eta}, down_{conj(eta)} {}
+
+  void operator()(double tau, StateVectorConstView<1> psi, StateVectorView<1> dpsidt) const
+  {
+    if (zI_!=0. && tau!=tau_) {const dcomp factor{std::exp(tau*zI_)}; up_=eta_*factor; down_=conj(eta_)/factor; tau_=tau;}
+    dpsidt(0)-=z0_*psi(0)+down_*psi(1);
+    dpsidt(1)+=up_*psi(0)-z1_*psi(1);
+  }
+
+private:
+  dcomp z0_, z1_, ///< dψ_k/dt gets −z_k ψ_k from the ODE
+        eta_, zI_; ///< the drive, and λ₁−λ₀ of the exact propagator
+
+  mutable dcomp up_, down_; ///< η e^{(λ₁−λ₀)τ} and η* e^{−(λ₁−λ₀)τ}
+  mutable double tau_=std::numeric_limits<double>::quiet_NaN();
+};
+
+
+/// The Hamiltonian of `fullH` split for a picture: what is left to the ODE engine, and the exact propagator of the rest
+/** The diagonal of H/i is −γ₊ on level 0 and −(z+γ₊) on level 1 (cf. fullH), each part of which goes to exactly one of the two. */
+inline std::pair<Hamiltonian,UnaryDiagonalPropagator> hamiltonian(dcomp z, dcomp eta, double gamma_p, Picture picture)
+{
+  const dcomp lambda0{gamma_p}, lambda1{z+gamma_p};
+  Spectrum spectrum;
+  if (picture==Picture::interaction) spectrum={lambda0,lambda1};
+  else if (picture==Picture::unitaryInteraction) spectrum={dcomp{0.,lambda0.imag()},dcomp{0.,lambda1.imag()}};
+  if (!spectrum.empty() && spectrum[0]==0. && spectrum[1]==0.) spectrum.clear();
+
+  const dcomp taken0{spectrum.empty() ? 0. : spectrum[0]}, taken1{spectrum.empty() ? 0. : spectrum[1]};
+  return {Hamiltonian{lambda0-taken0,lambda1-taken1,eta,taken1-taken0},UnaryDiagonalPropagator{std::move(spectrum)}};
+}
 
 TimeIndependentJump<1> sigmaJump(double gamma_m);
 TimeIndependentJump<1> sigmaPlusJump(double gamma_p);
@@ -65,8 +104,12 @@ inline constexpr auto expectationValues = [] (lazy_density_operator<1> auto rho)
 };
 
 
-/// `zSch` is the complex frequency of level 1 without the part of the decay proportional to the identity: γ₋ − γ₊ − iδ (cf. fullH)
-inline auto make(dcomp zSch/*, dcomp zI*/, dcomp eta, double gamma_m, double gamma_p/*, double gamma_phi*/, const json::object& descr)
+/// `z` is the complex frequency of level 1 without the part of the decay proportional to the identity: γ₋ − γ₊ − iδ (cf. fullH)
+/**
+ * Returns (dimension, Hamiltonian, Liouvillian, expectation values, exact propagator, description). The Hamiltonian is
+ * in the picture of the propagator: the two belong together, and go to the trajectory together.
+ */
+inline auto make(dcomp z, dcomp eta, double gamma_m, double gamma_p/*, double gamma_phi*/, const json::object& descr, Picture picture=Picture::interaction)
 {
   Liouvillian<1> liouvillian;
 
@@ -74,13 +117,15 @@ inline auto make(dcomp zSch/*, dcomp zI*/, dcomp eta, double gamma_m, double gam
   if (gamma_p) liouvillian.push_back(gain(gamma_p));
   // if (gamma_phi) liouvillian.emplace(dephasing(gamma_phi));
 
-  return std::make_tuple(2, fullH(zSch,eta,gamma_p), liouvillian, expectationValues, descr); //makeHamiltonianCollection<1>(diagonalH(zSch)/*,{"diagI",propagator(zI)}*/,offDiagonalH(eta)),
+  auto [ha,ex]=hamiltonian(z,eta,gamma_p,picture);
+
+  return std::make_tuple(2, ha, liouvillian, expectationValues, std::move(ex), descr);
 }
 
 
-inline auto make(double delta, dcomp eta, double gamma_m, double gamma_p, const json::object& descr)
+inline auto make(double delta, dcomp eta, double gamma_m, double gamma_p, const json::object& descr, Picture picture=Picture::interaction)
 {
-  return make(dcomp{gamma_m-gamma_p,-delta},eta,gamma_m,gamma_p,descr);
+  return make(dcomp{gamma_m-gamma_p,-delta},eta,gamma_m,gamma_p,descr,picture);
 }
 
 
@@ -89,8 +134,10 @@ struct Pars : ::parameters::JSONizable
 {
   double delta, gamma_m, gamma_p;
   dcomp eta, init;
+  std::string picture;
 
-  Pars(popl::OptionParser& op, std::string mod="")
+  /// `defaultPicture` is the default of the option `--picture`: `IP` suits a trajectory, `UIP` the master equation (benchmarks/picture)
+  Pars(popl::OptionParser& op, std::string mod="", std::string defaultPicture="IP")
   {
     using namespace ::parameters;
     add(mod,op,tjc,"Qubit",
@@ -98,6 +145,7 @@ struct Pars : ::parameters::JSONizable
       _("eta","drive",0.,eta),
       _("gamma_m","decay rate",10.,gamma_m),
       _("gamma_p","gain rate",0.,gamma_p),
+      _("picture","what the exact propagator takes: IP (detuning and decay), UIP (detuning) or Sch (nothing)",defaultPicture,picture),
       _("init","initial condition",dcomp(0.),init,noJSON));
   }
 
@@ -113,7 +161,7 @@ inline StateVector<1> init(const Pars& p) {return init(p.init);}
 
 inline auto make(const Pars& p)
 {
-  return make(p.delta,p.eta,p.gamma_m,p.gamma_p,p.jsonize());
+  return make(p.delta,p.eta,p.gamma_m,p.gamma_p,p.jsonize(),parsePicture(p.picture));
 }
 
 

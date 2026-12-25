@@ -2,6 +2,7 @@
 #pragma once
 
 #include "ExpectationValues.h"
+#include "InteractionPicture.h"
 #include "Liouvillian.h"
 
 #include <multidiagonal/MultiDiagonal.h>
@@ -89,7 +90,17 @@ inline constexpr auto expectationValues = [] (lazy_density_operator<1> auto rho)
 };
 
 
-inline auto make(size_t cutoff, double delta, double omegaKerr, dcomp eta, double kappa, double nTh, json::object descr)
+/// Returns (cutoff, Hamiltonian, Liouvillian, expectation values, exact propagator, description)
+/**
+ * The Hamiltonian is that of `hamiltonian` above, split for the picture (cf. quantumdynamics::inPicture): the exact
+ * propagator takes its diagonal part, which is everything but the drive, and the term left to the ODE engine is in
+ * the picture of that propagator. The two belong together, and go to the trajectory together.
+ * - In the interaction picture the propagator is U(τ) = diag(e^{−λ_n τ}) with λ_n = nz for z = κ(2n_th+1) − iδ, plus
+ *   κ n_th below the last level at finite temperature, plus the Kerr term. With a Kerr term the spectrum is not
+ *   linear, and the drive gets a frequency that changes along its diagonals.
+ * - In its unitary part, the propagator has the imaginary part of these, and the decay stays in the ODE.
+ */
+inline auto make(size_t cutoff, double delta, double omegaKerr, dcomp eta, double kappa, double nTh, json::object descr, Picture picture=Picture::interaction)
 {
   Liouvillian<1> liouvillian;
 
@@ -98,7 +109,9 @@ inline auto make(size_t cutoff, double delta, double omegaKerr, dcomp eta, doubl
     if (nTh) liouvillian.push_back(photonGain(kappa,nTh));
   }
 
-  return std::make_tuple( cutoff, hamiltonian(cutoff,delta,omegaKerr,eta,kappa,nTh), liouvillian, expectationValues, descr );
+  auto [ha,ex]=inPicture(hamiltonian(cutoff,delta,omegaKerr,eta,kappa,nTh),picture);
+
+  return std::make_tuple( cutoff, std::move(ha), liouvillian, expectationValues, std::move(ex), descr );
 
 }
 
@@ -109,8 +122,10 @@ struct Pars : ::parameters::JSONizable
   size_t cutoff, initFock;
   double delta, omegaKerr, kappa, nTh;
   dcomp eta, init;
+  std::string picture;
 
-  Pars(popl::OptionParser& op, std::string mod="")
+  /// `defaultPicture` is the default of the option `--picture`: `IP` suits a trajectory, `UIP` the master equation (benchmarks/picture)
+  Pars(popl::OptionParser& op, std::string mod="", std::string defaultPicture="IP")
   {
     using namespace ::parameters;
     add(mod,op,tjc,"Mode",
@@ -120,6 +135,7 @@ struct Pars : ::parameters::JSONizable
         _("eta","drive amplitude",dcomp(0),eta),
         _("kappa","decay rate",10.,kappa),
         _("nTh","thermal photon number",0.,nTh),
+        _("picture","what the exact propagator takes: IP (detuning, decay, Kerr), UIP (detuning, Kerr) or Sch (nothing)",defaultPicture,picture),
         _("initFock","Fock state initial condition",0,initFock,noJSON),
         _("init","Coherent state initial condition",dcomp(0),init,noJSON)
         );
@@ -133,7 +149,7 @@ struct Pars : ::parameters::JSONizable
 
 inline auto make(const Pars& p)
 {
-  return make(p.cutoff,p.delta,p.omegaKerr,p.eta,p.kappa,p.nTh,p.jsonize());
+  return make(p.cutoff,p.delta,p.omegaKerr,p.eta,p.kappa,p.nTh,p.jsonize(),parsePicture(p.picture));
 }
 
 
@@ -153,33 +169,5 @@ StateVector<1> fock(size_t n, size_t dim, double phase=0);
 StateVector<1> init(const Pars&);
 
 
-
-/*
-
-
-UnaryDiagonalPropagator<> propagator(dcomp z);
-
-
-TimeIndependentSuperoperator<1> sigmaSuperoperator(double gamma_m);
-TimeIndependentSuperoperator<1> sigmaPlusSuperoperator(double gamma_p);
-TimeIndependentSuperoperator<1> sigma_zSuperoperator(double gamma_p);
-
-TimeIndependentRate<1> sigmaRate(double gamma_m);
-TimeIndependentRate<1> sigmaPlusRate(double gamma_p);
-
-Lindblad<1> loss(double gamma_m) {return {"loss", sigmaJump(gamma_m), sigmaRate(gamma_m), sigmaSuperoperator(gamma_m)};}
-Lindblad<1> gain(double gamma_p) {return {"gain", sigmaPlusJump(gamma_p), sigmaPlusRate(gamma_p), sigmaPlusSuperoperator(gamma_p)};}
-// Lindblad<1> dephasing(double gamma_phi) {return {"dephasing", sigma_zJump(gamma_phi), sigma_zRate(gamma_phi), sigma_zSuperoperator(gamma_phi)};}
-
-
-inline constexpr auto expectationValues = [] (lazy_density_operator<1> auto rho) { return hana::make_tuple(real(_(rho,0,0)),_(rho,0,1)); };
-
-::cppqedutils::LogTree label(decltype(expectationValues)) { return {"population","polarization"}; }
-
-
-StateVector<1> state0();// {return mode::fock(0,2);}
-StateVector<1> state1();// {return mode::fock(1,2);}
-StateVector<1> init(dcomp psi1);
-*/
 
 } // mode

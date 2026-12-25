@@ -26,8 +26,11 @@ int main(int argc, const char* argv[])
   auto op = optionParser();
 
   cppqedutils::trajectory::Pars<master::Pars> pt{op};
-  qbit::Pars pq{op, "q"};
-  mode::Pars pm{op, "m"};
+  // For the master equation the default picture is the unitary part of the interaction picture: the propagator takes
+  // the detunings, and the decay stays in the ODE. With the decay in the propagator as well, a density operator that
+  // is stationary becomes one that grows exponentially within a step, which costs more steps than it saves.
+  qbit::Pars pq{op, "q", "UIP"};
+  mode::Pars pm{op, "m", "UIP"};
   double g;
   add(op, parameters::_("g", "Jaynes-Cummings coupling strength", 1., g));
 
@@ -45,16 +48,20 @@ int main(int argc, const char* argv[])
 
   // ─── Unpack subsystem descriptors ─────────────────────────────────────
 
-  auto [cutoffQ, haQ, liQ, evQ, descrQ] = qbit::make(pq);
-  auto [cutoffM, haM, liM, evM, descrM] = mode::make(pm);
+  // each Hamiltonian comes with the exact propagator in whose picture it is (--pictureq, --picturem)
+
+  auto [cutoffQ, haQ, liQ, evQ, exQ, descrQ] = qbit::make(pq);
+  auto [cutoffM, haM, liM, evM, exM, descrM] = mode::make(pm);
 
   // ─── Compose ──────────────────────────────────────────────────────────
 
   auto ha = hana::make_tuple(
     bQ(haQ),
     bM(haM),
-    jaynescummings::hamiltonian<0,1>(pm.cutoff, g)
+    jaynescummings::hamiltonian<0,1>(pm.cutoff, g, exQ, exM)  // the coupling is in the picture of both
   );
+
+  auto ex = hana::make_tuple( bQ(exQ), bM(exM) );
 
   auto li = bQ(liQ);
   for (auto& l : bM(liM)) li.push_back(std::move(l));
@@ -70,6 +77,6 @@ int main(int argc, const char* argv[])
 
   // ─── Run ──────────────────────────────────────────────────────────────
 
-  quantumtrajectory::run<ODE_EngineBoost>( ha, li, ev, descr, DensityOperator<2>{psi}, pt, trajectory::observerNoOp );
+  quantumtrajectory::run<ODE_EngineBoost>( ha, li, ev, ex, descr, DensityOperator<2>{psi}, pt, trajectory::observerNoOp );
 
 }

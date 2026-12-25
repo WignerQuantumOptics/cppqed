@@ -33,7 +33,7 @@ auto own(S&& s)
 } // quantumdynamics::broadcaster_ns
 
 
-/// Lifts the descriptors of a subsystem (Hamiltonian, Lindblads, expectation values) to the full rank
+/// Lifts the descriptors of a subsystem (Hamiltonian, exact propagator, Lindblads, expectation values) to the full rank
 /**
  * The subsystem lives on the axes `ra` of a system of rank `RANK`. A lifted descriptor applies the subsystem’s one to
  * every slice of the state along the other axes.
@@ -100,8 +100,12 @@ struct Broadcaster
   }
 
 
-  /// A Hamiltonian or a set of expectation values of the subsystem: moved in if an rvalue, copied otherwise (#37)
-  template<typename S> requires ( hamiltonian<std::decay_t<S>,RRANK> || expectation_values<std::decay_t<S>,RRANK> )
+  /// A Hamiltonian, an exact propagator or a set of expectation values of the subsystem: moved in if an rvalue, copied otherwise (#37)
+  /**
+   * A lifted propagator applies the subsystem’s one to every slice, with the same times, so the subsystem’s factors
+   * are calculated once for the whole state. One that is known to do nothing (the Schrödinger picture) is not applied.
+   */
+  template<typename S> requires ( hamiltonian<std::decay_t<S>,RRANK> || exact_propagator<std::decay_t<S>,RRANK> || expectation_values<std::decay_t<S>,RRANK> )
   auto operator() (S&& s)
   {
     if constexpr (hamiltonian<std::decay_t<S>,RRANK>)
@@ -109,6 +113,11 @@ struct Broadcaster
         const auto& sliceOffsets{o(psi)};
         for ( auto&& [psi,dpsidt] : std::views::zip( sliceRange<retainedAxes>(psi,sliceOffsets), sliceRange<retainedAxes>(dpsidt,sliceOffsets) ) )
           applyHamiltonian(*s,t,psi,dpsidt,t0);
+      };
+    else if constexpr (exact_propagator<std::decay_t<S>,RRANK>)
+      return [o=offsets,s=broadcaster_ns::own(FWD(s))] ( double t, StateVectorView<RANK> psi, double t0 ) {
+        if (exact_propagator_ns::isTrivial(*s)) return;
+        for ( auto&& psiElem : sliceRange<retainedAxes>(psi,o(psi)) ) applyPropagator(*s,t,psiElem,t0);
       };
     else
       return [s=broadcaster_ns::own(FWD(s))] ( double t, lazy_density_operator<RANK> auto matrix) {

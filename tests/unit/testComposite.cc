@@ -69,7 +69,7 @@ auto expectedHamiltonian(const ThreeSubsystems& s, const auto& h, size_t axis, M
 auto liftedFromLocals()
 {
   Broadcaster<3,2> bC{ThreeSubsystems::ext};
-  auto [cutoff,ha,li,ev,descr]=mode::make(ThreeSubsystems::ext[2],-1.,0.,dcomp{.5,.2},.7,.5,json::object{});
+  auto [cutoff,ha,li,ev,ex,descr]=mode::make(ThreeSubsystems::ext[2],-1.,0.,dcomp{.5,.2},.7,.5,json::object{});
   return std::tuple{bC(ha),bC(li),bC(ev),bC(term(ThreeSubsystems::ext[2],1.))}; // an owner, a Liouvillian, a functional, and a temporary
 }
 
@@ -82,7 +82,7 @@ TEST_CASE("Broadcaster: what it returns owns its copy of the leaf — #37", "[co
   const auto [h,li,ev,hOfTemporary]=liftedFromLocals();
 
   // the same leaves again, applied slice by slice
-  const auto [cutoff,ha,liC,evC,descr]=mode::make(s.ext[2],-1.,0.,dcomp{.5,.2},.7,.5,json::object{});
+  const auto [cutoff,ha,liC,evC,ex,descr]=mode::make(s.ext[2],-1.,0.,dcomp{.5,.2},.7,.5,json::object{});
 
   auto dpsidt{s.zeros()}, expected{s.zeros()};
   h(0.,s.psi,dpsidt.mutableView(),0.);

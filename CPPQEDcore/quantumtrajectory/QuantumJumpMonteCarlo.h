@@ -1,4 +1,4 @@
-// Copyright András Vukics 2006–2023. Distributed under the Boost Software License, Version 1.0. (See accompanying file LICENSE.txt)
+// Copyright András Vukics 2006–2026. Distributed under the Boost Software License, Version 1.0. (See accompanying file LICENSE.txt)
 #pragma once
 
 #include "QuantumTrajectory.h"
@@ -7,6 +7,8 @@
 #include "StochasticTrajectory.h"
 
 #include <cmath>
+#include <limits>
+#include <numeric>
 
 
 namespace quantumtrajectory {
@@ -15,7 +17,8 @@ namespace quantumtrajectory {
 namespace qjmc {
 
 
-enum class Algorithm { integrating, stepwise } ;
+/// The integrating algorithm is the only one: v2’s stepwise algorithm is not ported to v3 (#58)
+enum class Algorithm { integrating } ;
 
 
 /// Aggregate of parameters of QuantumJumpMonteCarlo
@@ -40,13 +43,6 @@ struct ParsBase : public trajectory::ParsStochastic<RandomEngine> {
 template<Algorithm, typename> struct Pars;
 
 template<typename RandomEngine>
-struct Pars<Algorithm::stepwise,RandomEngine> : public ParsBase<RandomEngine> {
-  double dpLimit; ///< the parameter \f$\Delta p\f$
-  Pars(popl::OptionParser& op) : ParsBase<RandomEngine>{op} {add(op,::parameters::_("dpLimit","QJMC stepper total jump probability limit",0.01,dpLimit));}
-};
-
-
-template<typename RandomEngine>
 struct Pars<Algorithm::integrating,RandomEngine> : public ParsBase<RandomEngine> {
 
   double normTol;
@@ -55,7 +51,7 @@ struct Pars<Algorithm::integrating,RandomEngine> : public ParsBase<RandomEngine>
   {
     using ::parameters::_;
     add(op,
-      _("normTol","QJMC stepper total jump probability limit",1e-6/*0.001*/,normTol)
+      _("normTol","QJMC: how close the squared norm has to come to its random threshold at a jump",1e-6/*0.001*/,normTol)
     );
   }
 
@@ -72,7 +68,14 @@ inline LogTree defaultLogger()
 
 
 /// Implements a single Quantum-Jump Monte Carlo trajectory
-template <qjmc::Algorithm, size_t RANK, hamiltonian<RANK> HA, expectation_values<RANK> EV, ode::engine<StorageType>, std::uniform_random_bit_generator>
+/**
+ * Built from a Hamiltonian, a Liouvillian, expectation values, and the exact propagator in whose picture the
+ * Hamiltonian is (exact_propagator_ns::noOp for the Schrödinger picture). The jumps, their rates and the expectation
+ * values are those of the Schrödinger picture: after every step of the ODE engine the propagator takes the state
+ * back there, and the two pictures coincide again from that instant on (the continuous reset of the interaction
+ * picture). Never remove or defer this: without it the factors of a non-unitary propagator accumulate without bound.
+ */
+template <qjmc::Algorithm, size_t RANK, hamiltonian<RANK> HA, expectation_values<RANK> EV, exact_propagator<RANK> EX, ode::engine<StorageType>, std::uniform_random_bit_generator>
 struct QuantumJumpMonteCarlo;
 
 
@@ -83,6 +86,7 @@ template<
   size_t RANK,
   hamiltonian<RANK> HA,
   expectation_values<RANK> EV,
+  exact_propagator<RANK> EX,
   ode::engine<StorageType> OE,
   std::uniform_random_bit_generator RandomEngine >
 struct QuantumJumpMonteCarloBase
@@ -92,9 +96,9 @@ struct QuantumJumpMonteCarloBase
 
   QuantumJumpMonteCarloBase(QuantumJumpMonteCarloBase&&) = default;
 
-  QuantumJumpMonteCarloBase(auto&& ha, const Liouvillian<RANK>& li, auto&& ev, const json::object& descr,
+  QuantumJumpMonteCarloBase(auto&& ha, const Liouvillian<RANK>& li, auto&& ev, auto&& ex, const json::object& descr,
                             auto&& psi, auto&& oe, randomutils::EngineWithParameters<RandomEngine> re)
-  : ha{FWD(ha)}, li{li}, ev{FWD(ev)},
+  : ha{FWD(ha)}, li{li}, ev{FWD(ev)}, ex{FWD(ex)},
     psi{FWD(psi)}, oe{FWD(oe)}, re{re},
     log_{qjmc::defaultLogger()},
     intro_{{"Quantum-Jump Monte Carlo",{{"odeEngine",logIntro(this->oe)},{"randomEngine",logIntro(this->re)}}},{"system",descr}}
@@ -110,11 +114,13 @@ struct QuantumJumpMonteCarloBase
       intro_.emplace("dimensions",json::value_from(getDimensions(this->psi)));
     }
 
-  double time=0., time0=0.;
+  double time=0.,
+         time0=0.; ///< the instant at which the interaction picture coincides with the Schrödinger picture: `time` between steps
   HA ha;
   const Liouvillian<RANK> li;
   EV ev;
-  StateVector<RANK> psi;
+  EX ex;
+  StateVector<RANK> psi; ///< between steps, in the Schrödinger picture
   OE oe;
   randomutils::EngineWithParameters<RandomEngine> re;
 
@@ -193,20 +199,31 @@ protected:
 
 
 /// THE INTEGRATING ALGORITHM, cf. https://qutip.org/docs/latest/guide/dynamics/dynamics-monte.html
+/**
+ * Between jumps the state evolves under the non-Hermitian Hamiltonian, and its squared norm decays from 1. A jump comes
+ * when it reaches a threshold drawn uniformly from (0,1).
+ *
+ * A step that takes the norm below the threshold has gone past the jump. The instant of the jump is then searched for
+ * **forward only**: the state from before the step is kept, and shorter steps are tried from it, until the norm is at
+ * the threshold within `normTol`. The state is never evolved backward in time. Backward, the decay becomes growth: with
+ * a non-unitary propagator and a step of length Δ, the errors of the amplitudes of the level n would be magnified by
+ * e^{nκΔ}, and in the interaction picture the ODE engine doesn’t keep Δ short, since the decay is not its business.
+ */
 template<
   size_t RANK,
   hamiltonian<RANK> HA,
   expectation_values<RANK> EV,
+  exact_propagator<RANK> EX,
   ode::engine<StorageType> OE,
   std::uniform_random_bit_generator RandomEngine >
-struct QuantumJumpMonteCarlo<qjmc::Algorithm::integrating,RANK,HA,EV,OE,RandomEngine> : QuantumJumpMonteCarloBase<RANK,HA,EV,OE,RandomEngine>
+struct QuantumJumpMonteCarlo<qjmc::Algorithm::integrating,RANK,HA,EV,EX,OE,RandomEngine> : QuantumJumpMonteCarloBase<RANK,HA,EV,EX,OE,RandomEngine>
 {
   QuantumJumpMonteCarlo(QuantumJumpMonteCarlo&&) = default;
 
-  QuantumJumpMonteCarlo(auto&& ha, const Liouvillian<RANK>& li, auto&& ev, const json::object& descr,
+  QuantumJumpMonteCarlo(auto&& ha, const Liouvillian<RANK>& li, auto&& ev, auto&& ex, const json::object& descr,
                         auto&& psi, auto&& oe, randomutils::EngineWithParameters<RandomEngine> re, double normTol)
-    : QuantumJumpMonteCarloBase<RANK,HA,EV,OE,RandomEngine>{
-        FWD(ha),li,FWD(ev),descr,
+    : QuantumJumpMonteCarloBase<RANK,HA,EV,EX,OE,RandomEngine>{
+        FWD(ha),li,FWD(ev),FWD(ex),descr,
         FWD(psi),FWD(oe),re},
       normTol_{normTol}, normAt_{this->sampleRandom()}
   {
@@ -219,57 +236,58 @@ struct QuantumJumpMonteCarlo<qjmc::Algorithm::integrating,RANK,HA,EV,OE,RandomEn
   }
 
 
-  friend LogTree step( QuantumJumpMonteCarlo& q, double deltaT, bool isBisecting = false )
+  /// A single adaptive step of at most `deltaT`, ending in a jump if the jump comes within it
+  friend LogTree step(QuantumJumpMonteCarlo& q, double deltaT)
   {
-    LogTree res;
+    // The state to return to if the step goes past the jump
+    q.psiBefore_=q.psi.dataStorage();
+    double tLo=q.time;
+    const double dtTryBefore=q.oe.dtTry, nLo=q.normSqr_;
 
-//    if (isBisecting) std::cout<<"# "<<q.bisect_.t0<<"\t"<<q.bisect_.n0<<"\t"<<q.bisect_.t1<<"\t"<<q.bisect_.n1<<"\t"<<q.bisect_.iter<<std::endl;
+    q.evolve(deltaT);
 
-    // Coherent time development
-    step(q.oe, deltaT, [&] (const StorageType& psiRaw, StorageType& dpsidtRaw, double t)
+    if (q.normSqr_>q.normAt_+q.normTol_) return {}; // not yet there
+
+    // The jump is within this step, between tLo, where the norm is above the threshold, and tHi, where it is below.
+    // The instant is searched for with the secant method on the logarithm of the norm, which decays about
+    // exponentially, kept within the bracket by bisection. Every try is a step from tLo, or from a later instant that
+    // a try has shown to be before the jump.
+    double tHi=q.time,
+           tOlder=tLo, gOlder=q.logDistance(nLo), tLast=tHi, gLast=q.logDistance(q.normSqr_);
+    long iter=0;
+
+    for (; std::abs(q.normSqr_-q.normAt_)>=q.normTol_ && iter<maxIter_; ++iter) {
+      double tTry=tLast-gLast*(tLast-tOlder)/(gLast-gOlder);
+      if (!(tTry>tLo && tTry<tHi)) tTry=(tLo+tHi)/2.; // also if the secant has no slope to go by
+
+      q.psi.dataStorage()=q.psiBefore_; q.time=q.time0=tLo;
+      q.evolve(tTry-tLo); // may fall short of tTry if the ODE engine shortens the step: any instant in the bracket will do
+
+      tOlder=tLast; gOlder=gLast; tLast=q.time; gLast=q.logDistance(q.normSqr_);
+
+      if (q.normSqr_>q.normAt_) {tLo=q.time; q.psiBefore_=q.psi.dataStorage();}
+      else tHi=q.time;
+    }
+
     {
-      applyHamiltonian(q.ha,t,
-                       StateVectorConstView<RANK>{q.psi.extents,q.psi.strides,0,psiRaw},
-                       StateVectorView<RANK>{q.psi.extents,q.psi.strides,0,dpsidtRaw.begin(),std::ranges::fill(dpsidtRaw,0)},
-                       q.time0);
-    },q.time,q.psi.dataStorage());
-
-    // applyPropagator(q.ex,q.time,q.psi.mutableView(),q.time0); q.time0=q.time;
-
-    q.bisect_.update(q.time,normSqr(q.psi));
-
-
-    if (double dev=abs(q.bisect_.n1-q.normAt_); dev<q.normTol_ || q.bisect_.iter>q.maxIter_) {
-      // jump occurs
-      q.normAt_=q.sampleRandom();
-      renorm(q.psi);
-
-      auto rates(q.calculateRates());
-
-      res=q.performJump(rates,
-                        std::accumulate(rates.begin(),rates.end(),0.)*q.sampleRandom());
-
-      q.bisect_.update(q.time,1.);
-
-      if (isBisecting) {
-        auto& l=q.log_["bisectMaxIter"].as_int64(); l=std::max(l,q.bisect_.iter);
-        if (q.bisect_.iter>q.maxIter_) {
-          auto& o=q.log_["maxIterOvershot"].as_object();
-          ++o["times"].as_int64(); o["maxDev"].as_double()=std::max(o["maxDev"].as_double(),dev);
-        }
-        q.bisect_.iter=0; q.oe.dtTry=q.bisect_.dtTryBefore;
+      auto& l=q.log_["bisectMaxIter"].as_int64(); l=std::max(l,iter);
+      if (const double dev=std::abs(q.normSqr_-q.normAt_); dev>=q.normTol_) {
+        auto& o=q.log_["maxIterOvershot"].as_object();
+        ++o["times"].as_int64(); o["maxDev"].as_double()=std::max(o["maxDev"].as_double(),dev);
       }
     }
-    else if ( q.bisect_.n1 < q.normAt_-q.normTol_ ) {
-      if (isBisecting) ++q.bisect_.iter;
-      else q.bisect_.dtTryBefore=q.oe.dtTry; // bisecting starts right here
-      res=step( q, q.bisect_.deltaT(q.normAt_), true ); // the bisection ends in the jump, whose log is to get through (#41)
-    }
-    else if (isBisecting) { // in this case the norm is above the interval, which needs special treatment only when bisecting
-                       // otherwise it simply means that we haven’t YET reached normAt_
-      ++q.bisect_.iter;
-      res=step( q, q.bisect_.deltaT(q.normAt_), true );
-    }
+
+    // the jump
+    q.normAt_=q.sampleRandom();
+    renorm(q.psi);
+
+    auto rates(q.calculateRates());
+
+    LogTree res=q.performJump(rates,
+                              std::accumulate(rates.begin(),rates.end(),0.)*q.sampleRandom());
+
+    q.normSqr_=1.;
+    q.oe.dtTry=dtTryBefore; // the tries were short: the trial step is what it was before them
 
     return res;
   }
@@ -278,125 +296,46 @@ struct QuantumJumpMonteCarlo<qjmc::Algorithm::integrating,RANK,HA,EV,OE,RandomEn
   friend auto temporalDataPoint(const QuantumJumpMonteCarlo& q)
   {
     auto res{calculateExpectationValues<RANK>( q.ev, q.time, LDO<StateVector,RANK>(q.psi) )};
-    renormTDP(res,q.bisect_.n1);
-    return res; // hana::make_tuple(res,q.bisect_.n1,q.normAt_);
+    renormTDP(res,q.normSqr_);
+    return res;
   }
 
 
   template <typename Archive>
   friend auto& stateIO(QuantumJumpMonteCarlo& q, Archive& ar)
   {
-    return stateIO(static_cast<QuantumJumpMonteCarloBase<RANK,HA,EV,OE,RandomEngine>&>(q),ar) & q.normAt_ & q.bisect_;
+    return stateIO(static_cast<QuantumJumpMonteCarloBase<RANK,HA,EV,EX,OE,RandomEngine>&>(q),ar) & q.normAt_ & q.normSqr_;
   }
 
 
 private:
+  /// A step of the ODE engine of at most `deltaT` in the interaction picture, and back to the Schrödinger picture
+  void evolve(double deltaT)
+  {
+    step(this->oe, deltaT, [this] (const StorageType& psiRaw, StorageType& dpsidtRaw, double t)
+    {
+      applyHamiltonian(this->ha,t,
+                       StateVectorConstView<RANK>{this->psi.extents,this->psi.strides,0,psiRaw},
+                       StateVectorView<RANK>{this->psi.extents,this->psi.strides,0,dpsidtRaw.begin(),std::ranges::fill(dpsidtRaw,0)},
+                       this->time0);
+    },this->time,this->psi.dataStorage());
+
+    // The continuous reset of the interaction picture: never remove or defer it
+    applyPropagator(this->ex,this->time,this->psi.mutableView(),this->time0); this->time0=this->time;
+
+    normSqr_=normSqr(this->psi);
+  }
+
+  /// How far the squared norm `n` is from the threshold, on a logarithmic scale; a norm that underflowed counts as tiny
+  double logDistance(double n) const {return std::log(std::max(n,std::numeric_limits<double>::min())/normAt_);}
+
   const double normTol_;
-  double normAt_;
+  double normAt_,     ///< the threshold of the next jump
+         normSqr_=1.; ///< the squared norm of the state, which decays between jumps
 
-  static constexpr size_t maxIter_=10;
+  StorageType psiBefore_;
 
-  struct {
-    double t0=0, t1=0, n0=1, n1=1, dtTryBefore=0;
-    // before bisecting starts we save the actual dtTry to be restored after bisecting
-    // otherwise dtTry becomes very small due to the small timesteps required for bisecting
-    long iter=0;
-
-    void serialize(auto& ar, const unsigned int) {ar & t0 & t1 & n0 & n1;}
-
-    double deltaT(double nAt) const {return (n1-nAt)*(t1-t0)/(n0-n1);}
-    void update(double tNew, double nNew) {t0=tNew; n0=nNew; std::swap(t0,t1); std::swap(n0,n1);}
-
-  } bisect_;
-
-};
-
-
-
-/**
- * THE STEPWISE ADAPTIVE ALGORITHM, cf. Comp. Phys. Comm. 238:88 (2019)
- * \note Finite overshoot tolerance is not supported. The extent of overshoots can be found out from the logs anyway
- */
-template<
-  size_t RANK,
-  hamiltonian<RANK> HA,
-  expectation_values<RANK> EV,
-  ode::engine<StorageType> OE,
-  std::uniform_random_bit_generator RandomEngine >
-struct QuantumJumpMonteCarlo<qjmc::Algorithm::stepwise,RANK,HA,EV,OE,RandomEngine> : QuantumJumpMonteCarloBase<RANK,HA,EV,OE,RandomEngine>
-{
-  QuantumJumpMonteCarlo(QuantumJumpMonteCarlo&&) = default;
-
-  QuantumJumpMonteCarlo(auto&& ha, const Liouvillian<RANK>& li, auto&& ev, const json::object& descr,
-                        auto&& psi, auto&& oe, randomutils::EngineWithParameters<RandomEngine> re, double dpLimit)
-    : QuantumJumpMonteCarloBase<RANK,HA,EV,OE,RandomEngine>{
-        FWD(ha),li,FWD(ev),descr,
-        FWD(psi),FWD(oe),re},
-      dpLimit_{dpLimit}
-  {
-    if (!time) manageTimeStep( this->calculateRates(this->li) ) ;
-
-    this->log_["dpLimit overshot"]={{"n",0z},{"max.",0.}};
-    {
-      auto& intro=this->intro_["Quantum-Jump Monte Carlo"].as_object();
-      intro["algorithm"]="stepwise"; intro["pdLimit"]=dpLimit;
-    }
-  }
-
-  /// TODO: the returned log should contain information about the coherent step + the time step change as well
-  friend auto step(QuantumJumpMonteCarlo& q, double deltaT)
-  {
-    // Coherent time development
-    step(q.oe, deltaT, [&] (const StorageType& psiRaw, StorageType& dpsidtRaw, double t)
-    {
-      applyHamiltonian(q.ha,t,
-                       StateVectorConstView<RANK>{q.psi.extents,q.psi.strides,0,psiRaw},
-                       StateVectorView<RANK>{q.psi.extents,q.psi.strides,0,dpsidtRaw.begin(),std::ranges::fill(dpsidtRaw,0)},
-                       q.time0);
-    },q.time,q.psi.dataStorage());
-
-    applyPropagator(q.ex,q.time,q.psi.mutableView(),q.time0); q.time0=q.time;
-
-    renorm(q.psi);
-
-    // Jump
-    auto rates(q.calculateRates(q.li));
-
-    q.manageTimeStep(rates);
-
-    return q.performJump(rates,
-                         q.sampleRandom()/getDtDid(q));
-
-  }
-
-  friend auto temporalDataPoint(const QuantumJumpMonteCarlo& q)
-  {
-    return calculateExpectationValues<RANK>( getEV(q.qsd), q.time, LDO<StateVector,RANK>(q.psi) );
-  }
-
-private:
-  const double dpLimit_;
-
-  auto manageTimeStep(const Rates& rates)
-  {
-    LogTree res;
-
-    const double totalRate=std::accumulate(rates.begin(),rates.end(),0.);
-    const double dtDid=getDtDid(*this), dtTry=this->oe.dtTry;
-
-    const double liouvillianSuggestedDtTry=dpLimit_/totalRate;
-
-    if (double dp=totalRate*dtTry; dp>dpLimit_) {
-      auto& l=this->log_["dpLimit overshot"].as_object();
-      l["n"].as_int64()+=1; l["max."].as_double()=std::max(l["max."].as_double(),dp);
-      res={{"dpLimit overshot",dp},{"timestep decreased",{{"from",dtTry},{"to",liouvillianSuggestedDtTry}}}};
-    }
-
-    // dtTry-adjustment for next step:
-    this->oe.dtTry = std::min(this->oe.dtTry,liouvillianSuggestedDtTry) ;
-
-    return res;
-  }
+  static constexpr long maxIter_=50;
 
 };
 
@@ -404,22 +343,20 @@ private:
 
 namespace qjmc {
 
-template <Algorithm a, template<typename> class OE, size_t RANK, typename HA, typename EV, typename SV, typename RandomEngine>
-auto make(HA&& ha, const Liouvillian<RANK>& li, EV&& ev, const json::object& descr, SV&& state, const Pars<a,RandomEngine>& p)
+/// `ex` is the exact propagator in whose picture `ha` is, as the `make` of a subsystem returns the two; exact_propagator_ns::noOp if there is none
+template <Algorithm a, template<typename> class OE, size_t RANK, typename HA, typename EV, typename EX, typename SV, typename RandomEngine>
+auto make(HA&& ha, const Liouvillian<RANK>& li, EV&& ev, EX&& ex, const json::object& descr, SV&& state, const Pars<a,RandomEngine>& p)
 {
   using ODE=OE<StorageType>;
 
-  double iDt=initialTimeStep(ha,getDimensions(state)); // precalculate, since qsd gets forwarded (i.e., potentially moved)
-  
-  return QuantumJumpMonteCarlo<a,RANK,HA,EV,ODE,RandomEngine>{
-    FWD(ha),li,FWD(ev),descr,
+  double iDt=initialTimeStep(ha,getDimensions(state)); // precalculate, since ha gets forwarded (i.e., potentially moved)
+
+  return QuantumJumpMonteCarlo<a,RANK,HA,EV,EX,ODE,RandomEngine>{
+    FWD(ha),li,FWD(ev),FWD(ex),descr,
     FWD(state),
     ODE{iDt,p.epsRel,p.epsAbs},
     randomutils::EngineWithParameters<RandomEngine>{p.seed,p.prngStream},
-    [&] -> double {
-      if constexpr (a==Algorithm::stepwise) return p.dpLimit;
-      else return p.normTol;
-    } () };
+    p.normTol };
 }
 
 
@@ -455,11 +392,11 @@ auto make(HA&& ha, const Liouvillian<RANK>& li, EV&& ev, const json::object& des
 } // qjmc
 
 
-template <qjmc::Algorithm a, template<typename> class OE, typename RandomEngine, size_t RANK, typename HA, typename EV, typename SV, typename AH>
-void run(HA&& ha, const Liouvillian<RANK>& li, EV&& ev, const json::object& descr, SV&& state, trajectory::Pars<qjmc::Pars<a,RandomEngine>>& p, AH && observer = trajectory::observerNoOp)
+template <qjmc::Algorithm a, template<typename> class OE, typename RandomEngine, size_t RANK, typename HA, typename EV, typename EX, typename SV, typename AH>
+void run(HA&& ha, const Liouvillian<RANK>& li, EV&& ev, EX&& ex, const json::object& descr, SV&& state, trajectory::Pars<qjmc::Pars<a,RandomEngine>>& p, AH && observer = trajectory::observerNoOp)
 {
   if (!p.nTraj) // single trajectory
-    run(qjmc::make<a,OE>(FWD(ha),li,FWD(ev),descr,FWD(state),p),p,FWD(observer));
+    run(qjmc::make<a,OE>(FWD(ha),li,FWD(ev),FWD(ex),descr,FWD(state),p),p,FWD(observer));
   else
     throw std::runtime_error("makeEnsemble out for the moment!");
 //    run(qjmc::makeEnsemble<a,OE>(FWD(ha),li,FWD(ev),state,p),p,FWD(observer));
@@ -469,16 +406,16 @@ void run(HA&& ha, const Liouvillian<RANK>& li, EV&& ev, const json::object& desc
 } // quantumtrajectory
 
 
-template <quantumtrajectory::qjmc::Algorithm a, size_t RANK, typename HA, typename EV, typename ODE_Engine, typename RandomEngine>
-struct cppqedutils::trajectory::MakeSerializationMetadata<quantumtrajectory::QuantumJumpMonteCarlo<a,RANK,HA,EV,ODE_Engine,RandomEngine>>
+template <quantumtrajectory::qjmc::Algorithm a, size_t RANK, typename HA, typename EV, typename EX, typename ODE_Engine, typename RandomEngine>
+struct cppqedutils::trajectory::MakeSerializationMetadata<quantumtrajectory::QuantumJumpMonteCarlo<a,RANK,HA,EV,EX,ODE_Engine,RandomEngine>>
 {
   static auto _() {return SerializationMetadata{"CArray","QuantumJumpMonteCarlo",RANK};}
 };
 
 
 
-template<quantumtrajectory::qjmc::Algorithm a, size_t RANK, typename HA, typename EV, typename ODE_Engine, typename RandomEngine>
-struct cppqedutils::trajectory::AverageTrajectories<quantumtrajectory::QuantumJumpMonteCarlo<a,RANK,HA,EV,ODE_Engine,RandomEngine>>
+template<quantumtrajectory::qjmc::Algorithm a, size_t RANK, typename HA, typename EV, typename EX, typename ODE_Engine, typename RandomEngine>
+struct cppqedutils::trajectory::AverageTrajectories<quantumtrajectory::QuantumJumpMonteCarlo<a,RANK,HA,EV,EX,ODE_Engine,RandomEngine>>
 {
   static const auto& _(quantumdata::DensityOperator<RANK>& rho, const auto& trajs)
   {
@@ -498,10 +435,10 @@ struct cppqedutils::trajectory::AverageTrajectories<quantumtrajectory::QuantumJu
  * **Most general solution**: create a DensityOperator from the available arrays (independently of their number)
  * and sample the density operator to initialize as many trajectories as needed.
  */
-template<quantumtrajectory::qjmc::Algorithm a, size_t RANK, typename HA, typename EV, typename ODE_Engine, typename RandomEngine>
-struct cppqedutils::trajectory::InitializeEnsembleFromArrayOnlyArchive<quantumtrajectory::QuantumJumpMonteCarlo<a,RANK,HA,EV,ODE_Engine,RandomEngine>>
+template<quantumtrajectory::qjmc::Algorithm a, size_t RANK, typename HA, typename EV, typename EX, typename ODE_Engine, typename RandomEngine>
+struct cppqedutils::trajectory::InitializeEnsembleFromArrayOnlyArchive<quantumtrajectory::QuantumJumpMonteCarlo<a,RANK,HA,EV,EX,ODE_Engine,RandomEngine>>
 {
-  static auto& _(const std::vector<quantumtrajectory::QuantumJumpMonteCarlo<a,RANK,HA,EV,ODE_Engine,RandomEngine>>&, iarchive& iar)
+  static auto& _(const std::vector<quantumtrajectory::QuantumJumpMonteCarlo<a,RANK,HA,EV,EX,ODE_Engine,RandomEngine>>&, iarchive& iar)
   {
     throw std::runtime_error("InitializeEnsembleFromArrayOnlyArchive not implemented for QuantumJumpMonteCarlo");
     return iar;

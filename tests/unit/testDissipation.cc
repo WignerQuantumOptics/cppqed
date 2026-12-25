@@ -64,12 +64,12 @@ void checkNormDecay(const auto& ha, const Liouvillian<1>& li, const StateVector<
 using Pars=trajectory::Pars<qjmc::Pars<qjmc::Algorithm::integrating,pcg64>>;
 
 /// A single trajectory in memory, sampled at intervals Dt up to T
-auto sample(const auto& ha, const Liouvillian<1>& li, const auto& ev, StateVector<1> psi, double T, double Dt)
+auto sample(const auto& ha, const Liouvillian<1>& li, const auto& ev, const auto& ex, StateVector<1> psi, double T, double Dt)
 {
   auto op=optionParser();
   Pars p{op};
   p.T=T; p.dc=0; p.Dt=Dt;
-  auto traj{qjmc::make<qjmc::Algorithm::integrating,ODE_EngineBoost>(ha,li,ev,json::object{},std::move(psi),p)};
+  auto traj{qjmc::make<qjmc::Algorithm::integrating,ODE_EngineBoost>(ha,li,ev,ex,json::object{},std::move(psi),p)};
   return run(traj,p,trajectory::observerNoOp,false,true);
 }
 
@@ -89,7 +89,8 @@ TEST_CASE("Mode: the anti-Hermitian part of H is ½ΣJ†J of the truncated jump
   const size_t cutoff=8;
   for (auto [kappa,nTh] : {std::pair{1.,0.}, std::pair{1.,1.}, std::pair{.4,2.5}}) {
     CAPTURE(kappa,nTh);
-    const auto [dim,ha,li,ev,descr]=mode::make(cutoff,-3.,.2,dcomp{.6,-.3},kappa,nTh,json::object{}); // detuning, Kerr and drive are Hermitian
+    // detuning, Kerr and drive are Hermitian. In the Schrödinger picture, where the whole Hamiltonian is in `ha`
+    const auto [dim,ha,li,ev,ex,descr]=mode::make(cutoff,-3.,.2,dcomp{.6,-.3},kappa,nTh,json::object{},Picture::schrödinger);
     checkNormDecay(ha,li,probe(cutoff));
     checkNormDecay(ha,li,level(cutoff-1,cutoff)); // on the last level only loss acts: the truncated a† cannot raise it
     CHECK_THAT(normSqrDerivative(ha,level(0,cutoff)), WithinAbs(-2*kappa*nTh,tol)); // the vacuum decays by photon gain alone
@@ -101,7 +102,7 @@ TEST_CASE("Qbit: the anti-Hermitian part of H is γ₋|1⟩⟨1| + γ₊|0⟩⟨
 {
   for (auto [gamma_m,gamma_p] : {std::pair{1.5,0.}, std::pair{1.5,.4}, std::pair{0.,.4}}) {
     CAPTURE(gamma_m,gamma_p);
-    const auto [dim,ha,li,ev,descr]=qbit::make(2.,dcomp{.7,.2},gamma_m,gamma_p,json::object{}); // detuning and drive are Hermitian
+    const auto [dim,ha,li,ev,ex,descr]=qbit::make(2.,dcomp{.7,.2},gamma_m,gamma_p,json::object{},Picture::schrödinger); // detuning and drive are Hermitian
     checkNormDecay(ha,li,probe(2));
     CHECK_THAT(normSqrDerivative(ha,level(0,2)), WithinAbs(-2*gamma_p,tol)); // the lower state decays by gain alone
     CHECK_THAT(normSqrDerivative(ha,level(1,2)), WithinAbs(-2*gamma_m,tol));
@@ -111,7 +112,7 @@ TEST_CASE("Qbit: the anti-Hermitian part of H is γ₋|1⟩⟨1| + γ₊|0⟩⟨
 
 TEST_CASE("QJMC: the initial state is normalized, and its norm recorded — #38", "[qjmc]")
 {
-  const auto [cutoff,ha,li,ev,descr]=mode::make(6,0.,0.,0.,1.,0.,json::object{});
+  const auto [cutoff,ha,li,ev,ex,descr]=mode::make(6,0.,0.,0.,1.,0.,json::object{});
   auto op=optionParser();
   Pars p{op};
 
@@ -119,7 +120,7 @@ TEST_CASE("QJMC: the initial state is normalized, and its norm recorded — #38"
   StateVector<1> psi{mode::fock(1,cutoff)};
   for (dcomp& v : psi.dataStorage()) v*=3.;
 
-  auto traj{qjmc::make<qjmc::Algorithm::integrating,ODE_EngineBoost>(ha,li,ev,json::object{},std::move(psi),p)};
+  auto traj{qjmc::make<qjmc::Algorithm::integrating,ODE_EngineBoost>(ha,li,ev,ex,json::object{},std::move(psi),p)};
 
   CHECK_THAT(normSqr(traj.psi), WithinAbs(1.,tol));
   CHECK_THAT(hana::at_c<0>(temporalDataPoint(traj)).value, WithinAbs(1.,tol));
@@ -142,7 +143,7 @@ TEST_CASE("QJMC: the initial state is normalized, and its norm recorded — #38"
 
   // a state without norm is refused
   const auto fromZero = [&] {
-    return qjmc::make<qjmc::Algorithm::integrating,ODE_EngineBoost>(ha,li,ev,json::object{},StateVector<1>{{cutoff},multiarray::zeroInit<dcomp>},p);
+    return qjmc::make<qjmc::Algorithm::integrating,ODE_EngineBoost>(ha,li,ev,ex,json::object{},StateVector<1>{{cutoff},multiarray::zeroInit<dcomp>},p);
   };
   CHECK_THROWS_AS(fromZero(), std::runtime_error);
 }
@@ -150,10 +151,10 @@ TEST_CASE("QJMC: the initial state is normalized, and its norm recorded — #38"
 
 TEST_CASE("QJMC: a step that ends in a jump returns the log of the jump, also when it is found by bisection — #41", "[qjmc]")
 {
-  const auto [cutoff,ha,li,ev,descr]=mode::make(25,0.,0.,0.,1.,1.,json::object{});
+  const auto [cutoff,ha,li,ev,ex,descr]=mode::make(25,0.,0.,0.,1.,1.,json::object{});
   auto op=optionParser();
   Pars p{op};
-  auto traj{qjmc::make<qjmc::Algorithm::integrating,ODE_EngineBoost>(ha,li,ev,json::object{},mode::fock(0,cutoff),p)};
+  auto traj{qjmc::make<qjmc::Algorithm::integrating,ODE_EngineBoost>(ha,li,ev,ex,json::object{},mode::fock(0,cutoff),p)};
 
   size_t logged=0;
   while (getTime(traj)<20.) logged+=step(traj,20.-getTime(traj)).contains("jump");
@@ -166,8 +167,8 @@ TEST_CASE("QJMC: a step that ends in a jump returns the log of the jump, also wh
 
 TEST_CASE("run(): in Dt mode the trajectory is streamed at the multiples of Dt, with no last step of rounding size — #96", "[qjmc][trajectory]")
 {
-  const auto [cutoff,ha,li,ev,descr]=mode::make(10,0.,0.,0.,1.,.5,json::object{});
-  const auto stream{sample(ha,li,ev,mode::fock(0,cutoff),1.,.1)}; // ten times 0.1 added up fall short of 1
+  const auto [cutoff,ha,li,ev,ex,descr]=mode::make(10,0.,0.,0.,1.,.5,json::object{});
+  const auto stream{sample(ha,li,ev,ex,mode::fock(0,cutoff),1.,.1)}; // ten times 0.1 added up fall short of 1
 
   REQUIRE(stream.size()==11);
   size_t k=0, offGrid=0, tinySteps=0;
@@ -180,8 +181,8 @@ TEST_CASE("run(): in Dt mode the trajectory is streamed at the multiples of Dt, 
 TEST_CASE("Mode: started from vacuum, a thermal mode reaches ⟨n⟩ = n_th along a trajectory — #32", "[mode][qjmc][physics]")
 {
   const double kappa=1., nTh=1.;
-  const auto [cutoff,ha,li,ev,descr]=mode::make(25,0.,0.,0.,kappa,nTh,json::object{});
-  const auto stream{sample(ha,li,ev,mode::fock(0,cutoff),400.,.1)};
+  const auto [cutoff,ha,li,ev,ex,descr]=mode::make(25,0.,0.,0.,kappa,nTh,json::object{});
+  const auto stream{sample(ha,li,ev,ex,mode::fock(0,cutoff),400.,.1)};
 
   // n(t) jumps between Fock states, with variance n_th(n_th+1) = 2 and correlation time 1/(2κ):
   // the standard deviation of its average over T = 400 is about √(2/T) = 0.07
@@ -192,8 +193,8 @@ TEST_CASE("Mode: started from vacuum, a thermal mode reaches ⟨n⟩ = n_th alon
 TEST_CASE("Qbit: with loss and gain, the lower state is occupied with γ₋/(γ₋+γ₊) along a trajectory — #32, #33", "[qbit][qjmc][physics]")
 {
   const double gamma_m=1., gamma_p=.5;
-  const auto [dim,ha,li,ev,descr]=qbit::make(0.,0.,gamma_m,gamma_p,json::object{});
-  const auto stream{sample(ha,li,ev,level(0,2),400.,.1)};
+  const auto [dim,ha,li,ev,ex,descr]=qbit::make(0.,0.,gamma_m,gamma_p,json::object{});
+  const auto stream{sample(ha,li,ev,ex,level(0,2),400.,.1)};
 
   // a telegraph process with variance 2/9 and correlation time 1/(2(γ₋+γ₊)): standard deviation of the average about 0.02
   CHECK_THAT(timeAverage(stream,5.), WithinAbs(gamma_m/(gamma_m+gamma_p),.1));
