@@ -45,7 +45,7 @@ License: BSL-1.0. Developer Guide: `docs/`, published at https://wignerquantumop
 ```
 CPPQEDutils/      physics-agnostic scaffolding: ODE.h (Boost.Odeint, RKCK54), Trajectory.h (run()),
                   StochasticTrajectory.h (Ensemble, AverageTrajectories), Pars.h (popl + JSON), Random.h,
-                  SliceIterator.h, FrameworkTraits.h
+                  SliceIterator.h, FrameworkTraits.h, Subnormals.h
 CPPQEDcore/
   quantumdata/        StateVector, DensityOperator, LazyDensityOperator (LDO)
   quantumoperator/    SparseMatrix (MultiDiagonal comes from the library)
@@ -134,7 +134,7 @@ cmake --build build --target <executable>
   - Which picture is cheaper depends on the system (`benchmarks/picture/`, #91: evaluations at equal
     accuracy, and wall time on the cloud machine). In `Sch` the cost grows with the cutoff (an explicit
     step is bound by N|z|, populated or not), in `IP` it doesn't: a driven mode at a cutoff of 1024 takes
-    35× fewer evaluations and is 33× faster, free decay hundreds of times. A drive as strong as the detuning
+    35× fewer evaluations and is 35× faster, free decay hundreds of times. A drive as strong as the detuning
     leaves the ODE as fast as before: little gained at a small cutoff, and up to 2.7× slower at a tight
     accuracy (break-even at a cutoff of about 100).
   - An evaluation costs 1.2–1.4× as much in a picture (the update of the coefficients; in Master the
@@ -215,6 +215,22 @@ cmake --build build --target <executable>
 - **ODE engine.** After every step the state is checked to be finite, since Boost.Odeint accepts a step
   with NaN in it; FSAL steppers are refused at compile time, because the trajectories change the state
   between steps (jump, renormalization, picture reset) (#49).
+- **Subnormal numbers are flushed to zero** (#105), in every executable that links the framework, before its
+  `main` (`CPPQEDutils/Subnormals.cc`: the FTZ and DAZ bits of MXCSR on x86-64; the FZ bit of FPCR on AArch64,
+  which is compiled but was never run on such a machine).
+  - Amplitudes that decay pass through the range below 2.2e-308, where arithmetic is slower by a factor that
+    depends on the processor: the upper levels of a mode decaying to the vacuum, and at a large cutoff a band
+    of levels around the 300th all the time. An evaluation was 10–20× slower for the decaying mode and 1.9× at
+    a cutoff of 1024 on the laptop (Intel), 1.9× and 1.05× on the cloud machine (AMD Zen 2). Without flushing,
+    the speed of a run depends on the node it lands on.
+  - Results change only where an amplitude is below 2.2e-308. So don't write code or tests that need gradual
+    underflow, and don't expect a value below 1e-300 to be reproduced digit for digit.
+  - The setting belongs to the thread, and a thread inherits it from the one that starts it (tested). Calls
+    that restore a saved floating-point environment keep it; `fesetenv(FE_DFL_ENV)` undoes it, so don't reset
+    the environment.
+  - A run says in its intro which one holds (`subnormalsAreFlushed()`, found by calculating, not by reading
+    the register). An executable that needs IEEE 754 calls `cppqedutils::flushSubnormals(false)` first thing
+    in its `main`; there is no build option for it.
 - **RNG.** Use `pcg64` with independent stream ordinals for ensembles. **Never use
   `std::mt19937` with seed+i.**
 - **Parameters.**
@@ -259,10 +275,6 @@ formulas and ensembles (`tests/physics/testMaster.cc`).
 Known problems:
 - The stepwise QJMC algorithm of v2 is **not ported to v3** (decided 2026-12-19); its path is removed (#58).
   Don't reinstate it. `qjmc::Algorithm` has one value.
-- Subnormal numbers are not flushed to zero, and amplitudes that decay pass through them: a mode decaying
-  to the vacuum in a long run, and a band of levels around the 300th of a driven mode all the time. What that
-  costs depends on the processor: on the cloud machine (AMD Zen 2) an evaluation is up to 1.9× slower for the
-  decaying mode and 5% at a cutoff of 1024; on the laptop (Intel) 10× and 1.9× (#105; undecided).
 - `makeEnsemble` is commented out, so ensemble runs are disabled.
 - Autostop is **broken**: `AutostopHandlerGeneric` assumes a numeric TDP, but TDPs are
   labelled Hana tuples.
@@ -333,6 +345,8 @@ Later or under discussion, so **don't start these unasked**:
     and the instant of a jump against −ln(r)/(2κ) (the first random number r from a twin engine), found
     forward only. A new subsystem goes into the test of the split.
   - `testPars.cc`: `Pars` structs can't be copied or moved, and parsing writes into them (#50)
+  - `testSubnormals.cc`: subnormal numbers are flushed to zero from the start, as results and as operands, also
+    in a thread started later; switched off, the arithmetic is that of IEEE 754 and the query tells (#105)
   - `testTrajectory.cc`: a log through an archive and back, bit for bit (#95); the multiples of Dt (#96)
   - `testHeaders.cc`, compiled twice as two translation units, so a non-inline
     definition in a framework header fails the link (#51). A new framework header is included there. Keep framework headers
@@ -347,7 +361,8 @@ Later or under discussion, so **don't start these unasked**:
   digits of `--streamSwitch` (#46), and that every jump is logged underway (#41). A refused run is expected
   to exit with code 1 (#102). `pictures.py` runs an executable in the pictures, also mixed among the
   subsystems, and compares what is streamed and the jumps with the Schrödinger picture, to 1e-7; it runs
-  for `jc_qjmc` and `jc_master`.
+  for `jc_qjmc` and `jc_master`. `mode_qjmc_subnormals` (a CTest of its own, without Python) checks that the
+  intro of a run says that subnormal numbers are flushed (#105).
 - Findings ledger: new findings get a GitHub issue; cite `#N` in the test name and the
   commit message. `[!mayfail]` marks a test that documents an open issue, and goes when
   the fix lands.

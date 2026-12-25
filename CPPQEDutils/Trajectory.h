@@ -4,6 +4,7 @@
 #include "Archive.h"
 #include "CommentingStream.h"
 #include "ODE.h"
+#include "Subnormals.h"
 #include "TemporalDataPoint.h"
 #include "Version.h"
 
@@ -542,7 +543,7 @@ run(TRAJ&& traj, ///< the trajectory to run
   if (streamSwitch[0]) {
     if (!continuing) { // TODO: all this could perhaps be fused into a single json object
       if (parsedCommandLine!="") logStream<<parsedCommandLine<<endl<<endl;
-      logStream<<versionHelper()<<endl<<logIntro(traj)
+      logStream<<versionHelper()<<"Subnormal numbers are "<<(subnormalsAreFlushed() ? "" : "not ")<<"flushed to zero"<<endl<<endl<<logIntro(traj)
         <<endl<<"Key to data:\nTrajectory\n 1. time\n 2. dtDid\n"<<jsonizeTDP_labels( temporalDataPoint(traj) )
         <<endl<<endl<<"Run Trajectory up to time "<<timeToReach
         <<" -- Stream period: "<<streamFreq<< (SFT==StreamFreqType::DT_MODE ? "" : " timestep") <<endl<<endl;

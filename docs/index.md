@@ -184,7 +184,7 @@ State files are uncompressed binary archives (bzip2 compression was removed in M
 
 | Bit | Effect |
 |---|---|
-| 0 | Write introduction: full command line, version, system parameters as JSON, column key |
+| 0 | Write introduction: full command line, version, whether subnormal numbers are flushed to zero (§3.6), system parameters as JSON, column key |
 | 1 | Write outro: ODE step counts, failed steps, derivative calls |
 | 2 | Write in-trajectory log (ODE step events) |
 | 3 | Serialize initial state before first step |
@@ -230,6 +230,27 @@ The `stochastic` concept extends `uniform_step` with:
 `AverageTrajectories<SingleTrajectory>` is a customization point (traits class) for how trajectories are averaged. The default naive implementation assumes `EnsembleAverageElement` is additive and divisible by `double`. The `EnsembleAverageResult&` first argument is a pre-allocated output buffer — specializations use it to avoid repeated allocation (e.g. accumulating `|psi><psi|` dyads into a pre-allocated `DensityOperator`).
 
 **Lazy ensemble averaging:** between streaming steps the buffer is never touched. At each streaming point, `temporalDataPoint` calls `tdpCalculator(getTime(e), averaged(e))`, which accumulates into the buffer and immediately passes it as `LDO<DensityOperator,RANK>` to `calculateExpectationValues`. The same `ExpectationValues` functional works identically for a single pure state, a single mixed state, or an ensemble average — `LDO` abstracts over all cases.
+
+### 3.6 Subnormals.h
+
+Every executable that links the framework flushes subnormal numbers, those below $2.2\times10^{-308}$ in magnitude, to zero, from before its `main` ([#105](https://github.com/WignerQuantumOptics/cppqed/issues/105)).
+
+**Why.** Amplitudes that decay towards zero pass through that range, and arithmetic on such numbers is several times slower:
+- the upper levels of a mode that decays fall as $e^{-n\kappa t}$, and stay near the bottom of the range for the rest of a long run;
+- at a large cutoff a band of levels is there all the time: with one photon, the coherent amplitude $\alpha^n/\sqrt{n!}$ is below $10^{-308}$ from about the 300th level on.
+
+How much slower depends on the processor. For a mode decaying to the vacuum, an evaluation of the right-hand side took 10 to 20 times longer on an Intel processor of the 12th generation and up to 1.9 times on an AMD one of the Zen 2 generation; for a driven mode at a cutoff of 1024 in the interaction picture, 1.9 and 1.05 times (`benchmarks/picture/`). So without flushing, the speed of a run depends on the node it lands on, in a way that its user cannot see.
+
+**What changes.** Results differ only where an amplitude is below $2.2\times10^{-308}$: such a value is zero instead of a number with fewer digits. In a run of a decaying mode, flushed and not, the steps of the ODE engine were the same throughout, and the streamed values the same to all 17 digits down to $\langle a\rangle\approx10^{-261}$; at $10^{-304}$ they differed in the sixth digit, and below that one run streams zero and the other numbers of $10^{-322}$. A continued run stays bit-exact, since the setting is the same before and after.
+
+**How.** `Subnormals.cc` in `CPPQEDutils` sets it when the library is loaded, so no `main` has to: on x86-64 the FTZ and DAZ bits of the MXCSR register (results and operands), on AArch64 the FZ bit of FPCR. The AArch64 branch compiles but has not been run on such a machine; elsewhere nothing is set.
+
+| | |
+|---|---|
+| `flushSubnormals(bool flush=true)` | sets or, with `false`, lifts it for the calling thread. An executable that needs the gradual underflow of IEEE 754 calls it with `false` at the start of its `main` |
+| `subnormalsAreFlushed()` | whether it holds, both for results and for operands; found by calculating, so it is right on any architecture. `run()` writes it into the intro: `# Subnormal numbers are flushed to zero` |
+
+The setting belongs to the thread, and a thread inherits it from the one that starts it, so trajectories that run in parallel have it too. Calls that save and restore the floating-point environment keep it; `fesetenv(FE_DFL_ENV)` undoes it.
 
 ---
 
@@ -437,7 +458,7 @@ With continuous reset, the same ratio is bounded by $e^{N\kappa\Delta t}$ where 
 - A driven mode costs 4 674 to 103 866 evaluations from a cutoff of 32 to 1024 in the Schrödinger picture, and between 2 922 and 2 940 at all of them in the interaction picture, to an accuracy of $10^{-4}$.
 - A Jaynes–Cummings system under the master equation, detuned from its drive by 10 to 300 linewidths, takes 1.1 to 8 times fewer.
 
-An evaluation itself costs more in a picture: 1.2 to 1.3 times for a single mode, where the update of the coefficients is that of an operator as large as the state, and 1.25 to 1.4 times under the master equation, for the two transformations of $\rho$ ([#107](https://github.com/WignerQuantumOptics/cppqed/issues/107)). In wall time, on the cloud machine of the benchmark, the driven mode is 1.3 times faster in the interaction picture at a cutoff of 32 and 33 times at 1024, and the master equation breaks even at a detuning between 10 and 30 linewidths.
+An evaluation itself costs more in a picture: 1.2 to 1.3 times for a single mode, where the update of the coefficients is that of an operator as large as the state, and 1.25 to 1.4 times under the master equation, for the two transformations of $\rho$ ([#107](https://github.com/WignerQuantumOptics/cppqed/issues/107)). In wall time, on the cloud machine of the benchmark, the driven mode is 1.3 times faster in the interaction picture at a cutoff of 32 and 35 times at 1024, and the master equation breaks even at a detuning between 10 and 30 linewidths.
 
 Where the terms left to the ODE are as fast as what the propagator took, the picture brings nothing, and can cost: the driven mode at a cutoff of 32, followed to $10^{-7}$, takes 2.7 times *longer* in the interaction picture, and breaks even at a cutoff of about 100. Holding a photon number against a detuning takes a drive as strong as the detuning; and a state that is near stationary in the Schrödinger picture, where the two cancel, is not stationary in the interaction picture.
 
@@ -863,8 +884,8 @@ A clean, comprehensive test suite is a prerequisite for both confident developme
 
 - **cppqed-multidiagonal** has its own Catch2 v3 suite: the arrays, the complex helpers, and the operator algebra against dense matrices. Its CI runs it in Debug and Release on GCC and Clang, with sanitizers and with a downstream consumer project.
 - **C++QED** (`tests/`, run by `ctest` and by CI):
-  - `tests/unit/` (target `cppqedTests`, Catch2 v3): the Mode, Qbit and Spin operators against dense matrices; the non-Hermitian Hamiltonians of Mode and Qbit against their jump operators, thermal equilibrium of both along a trajectory, the normalization of the initial state, and the log of the jumps; the `Broadcaster` in a system of three subsystems and nested in another one, and that what it returns owns its leaf; the exact propagator, a term in the interaction picture against $U(-\tau)AU(\tau)$ with dense matrices, the split of a subsystem's Hamiltonian for each picture, and the instant of a quantum jump against its closed formula; the tolerances and the edge cases of the ODE engine, and a driven, damped oscillator followed to 1000 random instants; what the type system refuses, as `static_assert`s on the constraints (the axes of a `Broadcaster`, the rank of every term of a Hamiltonian, the number of indices of a view, the rank of what a trajectory is made from); that the `Pars` objects cannot be copied; the slice order, and slicing, broadcasting and `partialTrace` of views with an offset of their own; the framework headers compiled into two translation units, which catches non-inline definitions.
-  - `tests/regression/`: `jc_qjmc` against a stored reference trajectory; its continuation from the state file (a killed job resubmitted, a run stopped and continued compared bit for bit with one never stopped, and the cases in which a run must refuse to continue), and the same for `jc_master`; both executables in the interaction picture, its unitary part, the Schrödinger picture and mixed, compared with each other; that an unknown option stops the run; and which streaming mode `--dc`, `--Dt` and `--NDt` select.
+  - `tests/unit/` (target `cppqedTests`, Catch2 v3): the Mode, Qbit and Spin operators against dense matrices; the non-Hermitian Hamiltonians of Mode and Qbit against their jump operators, thermal equilibrium of both along a trajectory, the normalization of the initial state, and the log of the jumps; the `Broadcaster` in a system of three subsystems and nested in another one, and that what it returns owns its leaf; the exact propagator, a term in the interaction picture against $U(-\tau)AU(\tau)$ with dense matrices, the split of a subsystem's Hamiltonian for each picture, and the instant of a quantum jump against its closed formula; the tolerances and the edge cases of the ODE engine, and a driven, damped oscillator followed to 1000 random instants; what the type system refuses, as `static_assert`s on the constraints (the axes of a `Broadcaster`, the rank of every term of a Hamiltonian, the number of indices of a view, the rank of what a trajectory is made from); that the `Pars` objects cannot be copied; that subnormal numbers are flushed to zero from the start of an executable, also in a thread it starts, and that the query tells when they are not; the slice order, and slicing, broadcasting and `partialTrace` of views with an offset of their own; the framework headers compiled into two translation units, which catches non-inline definitions.
+  - `tests/regression/`: `jc_qjmc` against a stored reference trajectory; its continuation from the state file (a killed job resubmitted, a run stopped and continued compared bit for bit with one never stopped, and the cases in which a run must refuse to continue), and the same for `jc_master`; both executables in the interaction picture, its unitary part, the Schrödinger picture and mixed, compared with each other; that an unknown option stops the run; which streaming mode `--dc`, `--Dt` and `--NDt` select; and that the intro of a run says that subnormal numbers are flushed to zero.
 
   - `tests/physics/` (in the same binary, tag `[physics]`): physics against analytic results. Trajectories that are deterministic against closed formulas, to 1e-7: a driven, damped mode stays in a coherent state of amplitude $\alpha(t)$; Rabi oscillations of a qubit; the vacuum Rabi oscillation of the Jaynes–Cummings system at $2|g|\sqrt{n+1}$. Ensembles of trajectories against the master equation, to 5 standard errors: a strongly driven, decaying qubit (the regime of the Mollow triplet), a mode going to thermal equilibrium, and Jaynes–Cummings with drive, detunings and losses. The reference (`Physics.h`) integrates the master equation with dense matrices built from the definitions alone, so it shares nothing with the framework's operators, non-Hermitian Hamiltonians or Broadcasters.
 
@@ -1031,6 +1052,7 @@ The main framework paper, citing Paper 1 for the `MultiDiagonal` component.
 | `Trajectory.h` | Generic trajectory run/stream/checkpoint driver |
 | `StochasticTrajectory.h` | `stochastic` concept, `Ensemble`, `AverageTrajectories` customization point |
 | `Pars.h` / `Pars.cc` | Parameter machinery: popl extension with `mod` namespacing and JSON serialization |
+| `Subnormals.h` / `Subnormals.cc` | Subnormal numbers flushed to zero from the start of every executable; the query that the intro of a run reports |
 
 ### 9.2 CPPQEDcore / quantumdata
 | File | Description |

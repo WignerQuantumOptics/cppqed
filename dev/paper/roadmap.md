@@ -184,7 +184,7 @@ Done 2026-12-26.
    - In the Schrödinger picture the cost grows with the cutoff, in the interaction picture it doesn't: a
      driven mode takes 35 times fewer evaluations at a cutoff of 1024, a mode that only decays hundreds of
      times fewer, a far-detuned Jaynes–Cummings system up to 8 times.
-   - An evaluation costs 1.2 to 1.4 times as much in a picture, so in wall time the driven mode is 33 times
+   - An evaluation costs 1.2 to 1.4 times as much in a picture, so in wall time the driven mode is 35 times
      faster at a cutoff of 1024, and 1.3 times at 32.
    - It is not always a gain. A small system driven as strongly as it is detuned is up to 2.7 times slower
      in the interaction picture at a tight accuracy; and under the master equation the decay in the
@@ -193,7 +193,8 @@ Done 2026-12-26.
      framework is for, and the manuscript should say where it doesn't hold. The picture is an option for
      that reason.
    - Two findings came out of the timing: subnormal numbers slow an evaluation, by an amount that depends on
-     the processor (#105, to decide), and the master equation's transformation of ρ around the jump terms
+     the processor (#105: flushed to zero in every executable since 2026-12-26, which is what the wall times
+     quoted here hold for), and the master equation's transformation of ρ around the jump terms
      costs a third of an evaluation, which can be avoided for the usual jumps (#107). The paper's figures
      are to be measured again at the freeze, on both machines (#80).
 

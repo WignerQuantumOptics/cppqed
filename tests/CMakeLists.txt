@@ -16,7 +16,7 @@ target_compile_definitions(cppqedTestsHeadersCopy PRIVATE ODR_COPY="2")
 target_link_libraries(cppqedTestsHeadersCopy PRIVATE CPPQED::CPPQEDelements Catch2::Catch2)
 
 add_executable(cppqedTests unit/testOperators.cc unit/testSlicing.cc unit/testComposite.cc unit/testDissipation.cc unit/testODE.cc unit/testPars.cc unit/testTrajectory.cc
-                           unit/testRandom.cc unit/testCompileTime.cc unit/testInteractionPicture.cc physics/testPhysics.cc physics/testComposites.cc physics/testMaster.cc
+                           unit/testRandom.cc unit/testCompileTime.cc unit/testInteractionPicture.cc unit/testSubnormals.cc physics/testPhysics.cc physics/testComposites.cc physics/testMaster.cc
                            unit/testHeaders.cc
                            $<TARGET_OBJECTS:cppqedTestsHeadersCopy>)
 target_link_libraries(cppqedTests PRIVATE CPPQED::CPPQEDelements Catch2::Catch2WithMain)
@@ -28,6 +28,10 @@ else()
 endif()
 include(Catch)
 catch_discover_tests(cppqedTests)
+
+# Subnormal numbers are flushed to zero in an executable, and its intro says so (#105)
+add_test(NAME mode_qjmc_subnormals COMMAND mode_qjmc --T 0)
+set_tests_properties(mode_qjmc_subnormals PROPERTIES PASS_REGULAR_EXPRESSION "# Subnormal numbers are flushed to zero")
 
 # Regression: jc_qjmc against the output of the code before the switch to cppqed-multidiagonal.
 # Regenerate (only for an intended change of results): compareTrajectory.py <jc_qjmc> jc_qjmc.ref --regenerate

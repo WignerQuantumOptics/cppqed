@@ -48,7 +48,7 @@ target_include_directories(ThirdParty INTERFACE ${xoshiro-cpp_SOURCE_DIR} ${pcg-
 
 add_library(CPPQEDutils SHARED
             $<TARGET_OBJECTS:cppqedGitSHA1>
-            Pars.cc Trajectory.cc UncaughtException.cc Version.cc
+            Pars.cc Subnormals.cc Trajectory.cc UncaughtException.cc Version.cc
             )
 
 add_library(CPPQED::CPPQEDutils ALIAS CPPQEDutils)
