@@ -9,6 +9,8 @@
 
 #include "pcg_random.hpp"
 
+#include <Eigen/Eigenvalues>
+
 #include <cmath>
 #include <vector>
 
@@ -125,11 +127,35 @@ inline CMatrix kron(const CMatrix& A, const CMatrix& B)
 }
 
 
+/// The Hamiltonian of a driven, detuned system with a ladder of levels, as Mode and Qbit define theirs: −δ a†a + i(η a† − η* a)
+inline CMatrix ladderHamiltonian(const CMatrix& a, double delta, dcomp eta) {return -delta*a.adjoint()*a+1i*(eta*a.adjoint()-std::conj(eta)*a);}
+
+/// The coupling of JaynesCummings.h between a lowering operator σ and a mode a: i(g* σa† − g σ†a)
+inline CMatrix coupling(const CMatrix& sigma, const CMatrix& a, dcomp g) {return 1i*(std::conj(g)*sigma*a.adjoint()-g*sigma.adjoint()*a);}
+
+
+/// An operator of one subsystem in a system with the given dimensions: Kronecker products with identities, axis 0 fastest
+inline CMatrix onAxis(const std::vector<size_t>& dims, size_t axis, const CMatrix& op)
+{
+  CMatrix res{axis==0 ? op : identity(dims[0])};
+  for (size_t k=1; k<dims.size(); ++k) res=kron(k==axis ? op : identity(dims[k]),res);
+  return res;
+}
+
+
 /// The master equation dρ/dt = −i[H,ρ] + Σ (JρJ† − ½{J†J,ρ}) with dense matrices
 struct MasterEquation
 {
   CMatrix H;
   std::vector<CMatrix> J;
+
+  /// K = −iH − ½ΣJ†J: what the framework’s non-Hermitian Hamiltonian adds to dψ/dt
+  CMatrix nonHermitian() const
+  {
+    CMatrix K{-1i*H};
+    for (const CMatrix& j : J) K-=.5*j.adjoint()*j;
+    return K;
+  }
 
   /// ρ at the given times, from the pure state `psi` (normalized here) at the first of them
   /**
@@ -141,10 +167,9 @@ struct MasterEquation
    */
   std::vector<CMatrix> evolve(const CVector& psi, const std::vector<double>& times, double h=4e-3) const
   {
-    CMatrix K{-1i*H};
+    const CMatrix K{nonHermitian()}, Kdagger{K.adjoint()};
     std::vector<CMatrix> Jdagger;
-    for (const CMatrix& j : J) {K-=.5*j.adjoint()*j; Jdagger.push_back(j.adjoint());}
-    const CMatrix Kdagger{K.adjoint()};
+    for (const CMatrix& j : J) Jdagger.push_back(j.adjoint());
 
     const auto derivative = [&] (const CMatrix& rho) {
       CMatrix res{K*rho+rho*Kdagger};
@@ -174,5 +199,51 @@ inline dcomp expectation(const CMatrix& rho, const CMatrix& O) {return (rho*O).t
 /// The amplitudes of a state as a vector: the index of axis 0 is the fast one
 template <size_t RANK>
 CVector amplitudes(const StateVector<RANK>& psi) {return Eigen::Map<const CVector>{psi.dataStorage().data(),Eigen::Index(psi.dataStorage().size())};}
+
+
+/// The matrix of a linear map on the states of the given extents, column by column from the images of the basis states
+/** `map` takes a StateVector by value and returns its image. The index of axis 0 is the fast one, as for `kron`. */
+template <size_t RANK>
+CMatrix matrixOf(Extents<RANK> extents, const auto& map)
+{
+  const size_t dim=multiarray::calculateExtent(extents);
+  CMatrix res(dim,dim);
+  for (size_t i=0; i<dim; ++i) {
+    StateVector<RANK> basisState{extents,multiarray::zeroInit<dcomp>};
+    basisState.dataStorage()[i]=1.;
+    res.col(i)=amplitudes(map(std::move(basisState)));
+  }
+  return res;
+}
+
+/// The matrix that a Hamiltonian adds to dψ/dt: H/i, which for a non-Hermitian one is −iH − ½ΣJ†J
+template <size_t RANK>
+CMatrix matrixOfHamiltonian(Extents<RANK> extents, const auto& ha, double t=0.)
+{
+  return matrixOf(extents, [&] (StateVector<RANK> psi) {
+    StateVector<RANK> dpsidt{psi.extents,multiarray::zeroInit<dcomp>};
+    applyHamiltonian<RANK>(ha,t,psi,dpsidt.mutableView(),0.);
+    return dpsidt;
+  });
+}
+
+template <size_t RANK>
+CMatrix matrixOfJump(Extents<RANK> extents, const Lindblad<RANK>& l, double t=0.)
+{
+  return matrixOf(extents, [&] (StateVector<RANK> psi) {applyJump<RANK>(l.jump,t,psi.mutableView()); return psi;});
+}
+
+/// The largest element of a matrix in absolute value
+inline double largest(const CMatrix& m) {return m.cwiseAbs().maxCoeff();}
+
+
+/// x(t) of dx/dt = −Mx + b from x(0) = x0, from the eigenvalues and eigenvectors of M
+/** For the coupled linear equations that the amplitudes of a system obey far from saturation. */
+inline CVector linearRelaxation(const CMatrix& M, const CVector& b, const CVector& x0, double t)
+{
+  const Eigen::ComplexEigenSolver<CMatrix> eigen{M};
+  const CVector steady{M.fullPivLu().solve(b)}, c{eigen.eigenvectors().fullPivLu().solve(x0-steady)};
+  return steady+eigen.eigenvectors()*((-t*eigen.eigenvalues()).array().exp()*c.array()).matrix();
+}
 
 } // physics

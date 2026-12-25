@@ -1,5 +1,5 @@
 // Copyright András Vukics 2026. Distributed under the Boost Software License, Version 1.0. (See accompanying file LICENSE.txt)
-// Physics against analytic results (#52): single trajectories against closed formulas where the trajectory is
+// Physics against analytic results (#52, #103): single trajectories against closed formulas where the trajectory is
 // deterministic, and ensembles of trajectories against the master equation with dense matrices.
 #include "Physics.h"
 
@@ -42,9 +42,6 @@ Deviation deviation(const Averaged& a, const std::vector<std::vector<double>>& r
   }
   return res;
 }
-
-/// The Hamiltonian of a driven, detuned system with a ladder of levels, as Mode and Qbit define theirs: −δ a†a + i(η a† − η* a)
-CMatrix ladderHamiltonian(const CMatrix& a, double delta, dcomp eta) {return -delta*a.adjoint()*a+1i*(eta*a.adjoint()-std::conj(eta)*a);}
 
 } // anonymous
 
@@ -133,6 +130,112 @@ TEST_CASE("Jaynes–Cummings: the vacuum Rabi oscillation, and its frequency 2|g
 }
 
 
+TEST_CASE("Mode with a second drive at another frequency: a Hamiltonian that depends on time, and a state that stays coherent — #103", "[physics][mode]")
+{
+  // In the frame of the first drive the second one rotates at their difference Δ: H₂(t) = i(η′e^{iΔt} a† − η′*e^{−iΔt} a).
+  // Then dα/dt = −(κ−iδ)α + η + η′e^{iΔt}, and the state stays coherent, so the jumps leave no trace here either.
+  const size_t cutoff=40;
+  const double delta=2., kappa=1., Delta=5.;
+  const dcomp eta{1.,.5}, etaOther{.8,-.6}, alpha0{.6,-.4}, z{kappa,-delta};
+
+  auto [dim,haMode,li,ev,descr]=mode::make(cutoff,delta,0.,eta,kappa,0.,json::object{});
+
+  // The form of a Hamiltonian term that receives the time itself (the last argument is the instant from which the
+  // interaction picture is counted, of no use here)
+  double earliest=1., latest=-1.;
+  const auto secondDrive = [=,&earliest,&latest] (double t, StateVectorConstView<1> psi, StateVectorView<1> dpsidt, double) {
+    earliest=std::min(earliest,t); latest=std::max(latest,t);
+    const dcomp c{etaOther*std::exp(1i*Delta*t)}; // H₂/i = c a† − c* a
+    for (size_t n=0; n+1<cutoff; ++n) {
+      const double root=std::sqrt(n+1.);
+      dpsidt(n+1)+=c*root*psi(n); dpsidt(n)-=std::conj(c)*root*psi(n+1);
+    }
+  };
+
+  const auto ha{hana::make_tuple(std::move(haMode),secondDrive)};
+  const Run r{6.,.25};
+  const Sampled s{sample<1>(ha,li,ev,mode::coherent(alpha0,cutoff),r)};
+
+  double deviation=0;
+  for (size_t k=0; k<s.times.size(); ++k) {
+    const double t=s.times[k];
+    const dcomp decay{std::exp(-z*t)}, alpha{alpha0*decay+eta/z*(1.-decay)+etaOther*(std::exp(1i*Delta*t)-decay)/(z+1i*Delta)};
+    const double n=sqrAbs(alpha);
+    deviation=std::max({deviation, std::abs(s.values[k][0]-n), std::abs(s.values[k][1]-(n*n+n)), std::abs(dcomp{s.values[k][2],s.values[k][3]}-alpha)});
+  }
+  CAPTURE(s.jumps,earliest,latest);
+  CHECK(deviation<1e-7);
+  CHECK(s.jumps>5);
+  CHECK(earliest==0.); // the time of the trajectory, from its start …
+  CHECK(latest>5.);    // … towards its end, and not the time since the last step
+}
+
+
+TEST_CASE("Qbit, weakly driven: ⟨σ⟩ obeys the equation of a driven, damped oscillator — #103", "[physics][qbit]")
+{
+  // dσ/dt = −(γ−iδ)σ + η(1 − 2σ†σ), and far from saturation the last factor is 1: the Heisenberg–Langevin test of v2.
+  // The decay rate is large here, in contrast to the Rabi oscillations above.
+  const double delta=1000., gamma=100.;
+  const dcomp eta{.1,-.08}, z{gamma,-delta}, steady{eta/z};
+
+  const auto [dim,ha,li,ev,descr]=qbit::make(delta,eta,gamma,0.,json::object{});
+  const Run r{.1,.001}; // ten decay times, sixteen periods of the detuning
+  const Sampled s{sample<1>(ha,li,ev,qbit::init(dcomp{0.}),r)};
+
+  double deviation=0;
+  for (size_t k=0; k<s.times.size(); ++k)
+    deviation=std::max(deviation,std::abs(dcomp{s.values[k][1],s.values[k][2]}-steady*(1.-std::exp(-z*s.times[k]))));
+
+  // the neglected term is 2σ†σ of the drive, which is up to 8|η/z|² = 1e-7 while σ overshoots to twice its steady value
+  CAPTURE(deviation/std::abs(steady),sqrAbs(steady));
+  CHECK(deviation<1e-5*std::abs(steady));
+  CHECK(s.jumps==0);
+}
+
+
+TEST_CASE("Jaynes–Cummings far from saturation: two coupled, driven, damped oscillators — #103", "[physics][jaynescummings]")
+{
+  // With the qubit near its lower state, σ behaves as the amplitude of a second oscillator:
+  //   dσ/dt = −(γ−iδ_q)σ − g a + η_q
+  //   da/dt = −(κ−iδ_m)a + g*σ + η_m
+  // The parameters of the QbitMode test of v2, with the drives a hundred times weaker
+  const size_t cutoff=5;
+  const double deltaQ=-1000., gamma=100., deltaM=-62., kappa=10.;
+  const dcomp g{80.,10.}, etaQ{-.08,.01}, etaM{.01,.08};
+
+  const auto [dimQ,haQ,liQ,evQ,descrQ]=qbit::make(deltaQ,etaQ,gamma,0.,json::object{});
+  const auto [dimM,haM,liM,evM,descrM]=mode::make(cutoff,deltaM,0.,etaM,kappa,0.,json::object{});
+
+  StateVector<2> psi{qbit::init(dcomp{0.}) % mode::fock(0,cutoff)};
+
+  Broadcaster<2,0> bQ{psi.extents};
+  Broadcaster<2,1> bM{psi.extents};
+  const auto ha{hana::make_tuple(bQ(haQ),bM(haM),jaynescummings::hamiltonian<0,1>(cutoff,g))};
+  auto li{bQ(liQ)};
+  for (auto& l : bM(liM)) li.push_back(std::move(l));
+  const auto ev{hana::make_tuple(bQ(evQ),bM(evM))};
+
+  const Run r{.3,.003};
+  const Sampled s{sample<2>(ha,li,ev,std::move(psi),r)};
+
+  CMatrix M(2,2); M << dcomp{gamma,-deltaQ}, g, -std::conj(g), dcomp{kappa,-deltaM};
+  CVector b(2); b << etaQ, etaM;
+
+  double deviation=0, scale=0;
+  for (size_t k=0; k<s.times.size(); ++k) {
+    const CVector x{linearRelaxation(M,b,CVector::Zero(2),s.times[k])};
+    deviation=std::max({deviation, std::abs(dcomp{s.values[k][1],s.values[k][2]}-x(0)), std::abs(dcomp{s.values[k][5],s.values[k][6]}-x(1))});
+    scale=std::max(scale,std::abs(x(0)));
+  }
+
+  // the neglected terms are of the relative size of the population of the upper state, 1e-7
+  CAPTURE(deviation,scale);
+  CHECK(scale>1e-4);
+  CHECK(deviation<1e-5*scale);
+  CHECK(s.jumps==0);
+}
+
+
 TEST_CASE("Qbit, strongly driven and decaying: the average of trajectories follows the optical Bloch equations — #52", "[physics][qbit][ensemble]")
 {
   // The regime of the Mollow triplet: the Rabi frequency 2|η| = 5 is well above the linewidth, and the Bloch vector
@@ -181,6 +284,36 @@ TEST_CASE("Mode: from a Fock state to thermal equilibrium, the average of trajec
 }
 
 
+TEST_CASE("The reference itself: the master equation takes a mode to the Bose–Einstein distribution — #103", "[physics][mode][reference]")
+{
+  // The ensembles are compared with the master equation with dense matrices at every instant, ⟨n²⟩ included. Here that
+  // reference is compared with what is known in closed form: with truncated operators the steady state is the
+  // truncated thermal distribution exactly, p_n ∝ (n_th/(n_th+1))ⁿ, by detailed balance between neighbouring levels.
+  const size_t cutoff=12;
+  const double kappa=1., nTh=.15;
+
+  const CMatrix a{lowering(cutoff)};
+  const MasterEquation master{ladderHamiltonian(a,.7,0.),{std::sqrt(2*kappa*(nTh+1))*a,std::sqrt(2*kappa*nTh)*a.adjoint()}};
+
+  // From a coherent state, whose coherences have to go, at the rate κ. Only the end matters, so the steps are long
+  const CMatrix rho{master.evolve(amplitudes(mode::coherent(dcomp{1.,-.5},cutoff)),{0.,24.},.02).back()};
+
+  const double q=nTh/(nTh+1);
+  double deviation=0, coherence=0;
+  for (size_t n=0; n<cutoff; ++n) for (size_t m=0; m<cutoff; ++m) {
+    if (n==m) deviation=std::max(deviation,std::abs(rho(n,n)-(1-q)*std::pow(q,n)/(1-std::pow(q,cutoff))));
+    else coherence=std::max(coherence,std::abs(rho(n,m)));
+  }
+  CHECK(deviation<1e-9);
+  CHECK(coherence<1e-9);
+
+  // at this cutoff the truncation is below the tolerance: ⟨n⟩ = n_th, ⟨n²⟩ = 2n_th² + n_th
+  const std::vector<double> values{modeValues(rho,a)};
+  CHECK(std::abs(values[0]-nTh)<1e-8);
+  CHECK(std::abs(values[1]-(2*nTh*nTh+nTh))<1e-8);
+}
+
+
 TEST_CASE("Jaynes–Cummings with drive, detunings and losses: the average of trajectories follows the master equation — #52", "[physics][jaynescummings][ensemble]")
 {
   // Everything at once: both subsystems lifted by Broadcasters, their coupling, four jump operators.
@@ -207,7 +340,7 @@ TEST_CASE("Jaynes–Cummings with drive, detunings and losses: the average of tr
   // the qubit is on axis 0, the fast index; the coupling is H = i(g* σa† − g σ†a)
   const CMatrix sigma{kron(identity(cutoff),lowering(2))}, a{kron(lowering(cutoff),identity(2))};
   const MasterEquation master{
-    ladderHamiltonian(sigma,deltaQ,etaQ)+ladderHamiltonian(a,deltaM,etaM)+1i*(std::conj(g)*sigma*a.adjoint()-g*sigma.adjoint()*a),
+    ladderHamiltonian(sigma,deltaQ,etaQ)+ladderHamiltonian(a,deltaM,etaM)+coupling(sigma,a,g),
     {std::sqrt(2*gamma_m)*sigma,std::sqrt(2*gamma_p)*sigma.adjoint(),std::sqrt(2*kappa*(nTh+1))*a,std::sqrt(2*kappa*nTh)*a.adjoint()}};
 
   std::vector<std::vector<double>> reference;

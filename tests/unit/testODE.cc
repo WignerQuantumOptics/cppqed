@@ -1,13 +1,17 @@
 // Copyright András Vukics 2026. Distributed under the Boost Software License, Version 1.0. (See accompanying file LICENSE.txt)
 // The tolerances of the ODE engine: epsRel is the relative and epsAbs the absolute one (#31).
 // Its edge cases: a first step backward, a state that is not finite, and steppers that are refused (#49).
+// Long and very short intervals in turn (#103).
 #include "ODE.h"
+
+#include "pcg_random.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <cmath>
 #include <complex>
 #include <limits>
+#include <random>
 #include <vector>
 
 using namespace cppqedutils;
@@ -84,6 +88,48 @@ TEST_CASE("ODE engine: a state that is not finite stops the integration — #49"
   CHECK(ode::isFinite(State{1.,{2.,-3.}}));
   CHECK(!ode::isFinite(State{1.,{2.,std::numeric_limits<double>::infinity()}}));
   CHECK(!ode::isFinite(State{{std::numeric_limits<double>::quiet_NaN(),0.},1.}));
+}
+
+
+TEST_CASE("ODE engine: a driven, damped oscillator followed to 1000 random instants — #103", "[ode]")
+{
+  // The HarmonicOscillatorRandomTimes test of v2. dy/dt = −zy + e^{iωt} from y(0) = 0: y = (e^{iωt} − e^{−zt})/(z+iω)
+  using namespace std::complex_literals;
+  const std::complex<double> z{.1,-1.};
+  const double omega=.7;
+  const auto derivative = [=] (const State& y, State& dydt, double t) {dydt[0]=-z*y[0]+std::exp(1i*omega*t);};
+  const auto exact = [=] (double t) {return (std::exp(1i*omega*t)-std::exp(-z*t))/(z+1i*omega);};
+
+  // intervals between 1e-6 and 1, uniform in their logarithm
+  pcg64 randomEngine{1001};
+  std::uniform_real_distribution<double> exponent{-6.,0.};
+
+  ODE_EngineBoost<State> oe{.1,1e-9,1e-12};
+  State y{state(0.)};
+  double t=0, deviation=0;
+  size_t missed=0;
+  for (size_t i=0; i<1000; ++i) {
+    const double instant=t+std::pow(10.,exponent(randomEngine));
+    while (t<instant) step(oe,instant-t,derivative,t,y);
+    missed+=(t!=instant);
+    deviation=std::max(deviation,std::abs(y[0]-exact(t)));
+  }
+  CAPTURE(t);
+  CHECK(missed==0);
+  CHECK(deviation<1e-7);
+
+  // An interval much shorter than the trial step takes one step, and leaves the trial step as it was. So the intervals
+  // cost about one step each on top of what the same stretch takes in one go; with the trial step cut down to each
+  // short interval, growing back would take several steps every time.
+  ODE_EngineBoost<State> inOneGo{.1,1e-9,1e-12};
+  State yRef{state(0.)};
+  double tRef=0;
+  while (tRef<t) step(inOneGo,t-tRef,derivative,tRef,yRef);
+
+  const auto nSteps=logOutro(oe)["nSteps"].as_int64(), nStepsInOneGo=logOutro(inOneGo)["nSteps"].as_int64();
+  CAPTURE(nSteps,nStepsInOneGo);
+  CHECK(nSteps<1000+nStepsInOneGo+100);
+  CHECK(std::abs(y[0]-yRef[0])<1e-7);
 }
 
 
