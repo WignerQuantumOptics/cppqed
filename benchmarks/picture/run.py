@@ -59,7 +59,6 @@ LADDER = [10 ** (-k / 2) for k in range(6, 21)]
 
 TARGET = 0.5        # seconds that a run for the timing has to take beyond the start of its process
 LONGEST = 2000.     # times the length of the run of the counts, at most
-ENOUGH = 20000      # evaluations below which the time of one is not given
 
 runner = []         # taskset -c C, with --core
 environment = None  # with LD_PRELOAD, with --preload
@@ -204,14 +203,11 @@ def timing(system, rounds):
         times, evaluations = [seconds], outro['ODE_Engine']['nDerivsCalls']
         for _ in range(rounds - 1):
             times.append(run(system.executable, system.args(picture, T, T / 10))[2])
-        net = statistics.median(times) - start
+        # report.py makes the time of an evaluation of these, and decides whether the run resolves it
         res[picture] = {'T': T, 'evaluations': evaluations, 'steps': outro['ODE_Engine']['nSteps'],
                         'seconds': statistics.median(times), 'secondsOfStart': start,
                         'spread': (max(times) - min(times)) / statistics.median(times),
                         'spreadOfStart': (max(starts) - min(starts)) / start}
-        # resolved: enough evaluations, and a run that stands out of the scatter of the start
-        if evaluations >= ENOUGH and net > 20 * (max(starts) - min(starts)):
-            res[picture]['microsecondsPerEvaluation'] = 1e6 * net / evaluations
     return res
 
 

@@ -1,0 +1,55 @@
+2026-12-25 20:28:17 session on zen2-vm, C++QED at b72e04306ed0c3da04dcde041760ccd427691c79, core 10, 5 processes per timing
+2026-12-25 20:28:17 building with 12 compilers at once
+2026-12-25 20:29:34 measuring, as built
+20:29:34 mode {'kind': 'driven', 'cutoff': 32, 'delta': -10.0}
+20:29:45 mode {'kind': 'driven', 'cutoff': 64, 'delta': -10.0}
+20:29:59 mode {'kind': 'driven', 'cutoff': 128, 'delta': -10.0}
+20:30:11 mode {'kind': 'driven', 'cutoff': 256, 'delta': -10.0}
+20:30:26 mode {'kind': 'driven', 'cutoff': 512, 'delta': -10.0}
+20:30:44 mode {'kind': 'driven', 'cutoff': 1024, 'delta': -10.0}
+20:31:22 mode {'kind': 'driven', 'cutoff': 64, 'delta': 0.0}
+20:31:31 mode {'kind': 'driven', 'cutoff': 64, 'delta': -1.0}
+20:31:41 mode {'kind': 'driven', 'cutoff': 64, 'delta': -100.0}
+20:31:56 mode {'kind': 'driven', 'cutoff': 64, 'delta': -1000.0}
+20:33:26 mode {'kind': 'free', 'cutoff': 32, 'delta': -10.0}
+20:33:31 mode {'kind': 'free', 'cutoff': 128, 'delta': -10.0}
+20:33:38 mode {'kind': 'free', 'cutoff': 512, 'delta': -10.0}
+20:33:49 mode {'kind': 'free', 'cutoff': 64, 'delta': 0.0}
+20:33:57 mode {'kind': 'free', 'cutoff': 64, 'delta': -100.0}
+20:34:08 jc {'cutoff': 12, 'delta': 0.0, 'g': 5.0}
+20:34:22 jc {'cutoff': 12, 'delta': -10.0, 'g': 5.0}
+20:34:37 jc {'cutoff': 12, 'delta': -30.0, 'g': 5.0}
+20:34:57 jc {'cutoff': 12, 'delta': -100.0, 'g': 5.0}
+20:35:31 jc {'cutoff': 12, 'delta': -300.0, 'g': 5.0}
+20:36:47 jc {'cutoff': 12, 'delta': -30.0, 'g': 1.0}
+20:37:07 jc {'cutoff': 12, 'delta': -30.0, 'g': 20.0}
+20:37:30 jc {'cutoff': 6, 'delta': -30.0, 'g': 5.0}
+20:37:45 jc {'cutoff': 24, 'delta': -30.0, 'g': 5.0}
+written results/2026-12-25-zen2-vm.json
+2026-12-25 20:38:31 measuring, with subnormal numbers flushed to zero
+20:38:31 mode {'kind': 'driven', 'cutoff': 32, 'delta': -10.0}
+20:38:42 mode {'kind': 'driven', 'cutoff': 64, 'delta': -10.0}
+20:38:54 mode {'kind': 'driven', 'cutoff': 128, 'delta': -10.0}
+20:39:09 mode {'kind': 'driven', 'cutoff': 256, 'delta': -10.0}
+20:39:24 mode {'kind': 'driven', 'cutoff': 512, 'delta': -10.0}
+20:39:42 mode {'kind': 'driven', 'cutoff': 1024, 'delta': -10.0}
+20:40:19 mode {'kind': 'driven', 'cutoff': 64, 'delta': 0.0}
+20:40:31 mode {'kind': 'driven', 'cutoff': 64, 'delta': -1.0}
+20:40:40 mode {'kind': 'driven', 'cutoff': 64, 'delta': -100.0}
+20:40:56 mode {'kind': 'driven', 'cutoff': 64, 'delta': -1000.0}
+20:42:26 mode {'kind': 'free', 'cutoff': 32, 'delta': -10.0}
+20:42:33 mode {'kind': 'free', 'cutoff': 128, 'delta': -10.0}
+20:42:40 mode {'kind': 'free', 'cutoff': 512, 'delta': -10.0}
+20:42:50 mode {'kind': 'free', 'cutoff': 64, 'delta': 0.0}
+20:43:00 mode {'kind': 'free', 'cutoff': 64, 'delta': -100.0}
+20:43:07 jc {'cutoff': 12, 'delta': 0.0, 'g': 5.0}
+20:43:22 jc {'cutoff': 12, 'delta': -10.0, 'g': 5.0}
+20:43:36 jc {'cutoff': 12, 'delta': -30.0, 'g': 5.0}
+20:43:57 jc {'cutoff': 12, 'delta': -100.0, 'g': 5.0}
+20:44:31 jc {'cutoff': 12, 'delta': -300.0, 'g': 5.0}
+20:45:47 jc {'cutoff': 12, 'delta': -30.0, 'g': 1.0}
+20:46:08 jc {'cutoff': 12, 'delta': -30.0, 'g': 20.0}
+20:46:30 jc {'cutoff': 6, 'delta': -30.0, 'g': 5.0}
+20:46:42 jc {'cutoff': 24, 'delta': -30.0, 'g': 5.0}
+written results/2026-12-25-zen2-vm-flushed.json
+2026-12-25 20:47:29 packing

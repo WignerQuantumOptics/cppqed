@@ -9,9 +9,9 @@ is being finalized.
 - `#N` is a cppqed issue, `lib#N` a cppqed-multidiagonal issue.
 - Tracker: milestones M1–M6 as before, plus **M7 paper**; the paper's epic is #97.
 
-**Status, 2026-12-25:** Phase 0 is decided, and Phases 1, 2 (the master equation) and 3 (the interaction
-picture) are done, except for the wall times of #91, which need the reference machine [A]. Phases 4
-(ensembles and autostop) and 5 (the motional degree of freedom) are next; 5 is on the longest chain.
+**Status, 2026-12-26:** Phase 0 is decided, and Phases 1, 2 (the master equation) and 3 (the interaction
+picture) are done. Phases 4 (ensembles and autostop) and 5 (the motional degree of freedom) are next; 5 is on
+the longest chain.
 
 There are no dates here. The order and the dependencies are fixed below; the pace is András's to set
 (the organization's *Target date* issue field can carry dates once he does).
@@ -161,7 +161,7 @@ before it is removed, and is rounding. README and guide no longer call Master un
 
 ### Phase 3: The interaction picture (M3)
 
-Done 2026-12-25, except the wall times of #91.
+Done 2026-12-26.
 
 1. ~~#57: the `UnaryDiagonalPropagator` bodies, a composite carrying several propagators, the trajectory's
    hook, the reset after every step.~~ A propagator is defined by its spectrum; a composite has the Hana
@@ -177,21 +177,29 @@ Done 2026-12-25, except the wall times of #91.
 3. ~~#30: Master with a non-unitary U.~~ Neither of the two options: the superoperators stay those of the
    Schrödinger picture, and Master takes ρ there and back around them, elementwise, since U is diagonal. So a
    subsystem writes its superoperators once, as it writes its jumps.
-4. #91: what the picture brings end to end, at equal accuracy (`benchmarks/picture/`). Steps and evaluations
-   of the right-hand side are measured; wall times, and with them the cost of an evaluation in each picture,
-   need a session on the reference machine [A].
+4. ~~#91: what the picture brings end to end, at equal accuracy.~~ `benchmarks/picture/` has the driver, the
+   sessions and their tables: steps and evaluations of the right-hand side, the time of an evaluation in each
+   picture, and from the two the wall time, measured on the cloud machine (2026-12-25; a session of its own,
+   carried there as a bundle, since `bench` is off).
    - In the Schrödinger picture the cost grows with the cutoff, in the interaction picture it doesn't: a
      driven mode takes 35 times fewer evaluations at a cutoff of 1024, a mode that only decays hundreds of
      times fewer, a far-detuned Jaynes–Cummings system up to 8 times.
-   - It is not always a gain. A small system driven as strongly as it is detuned costs up to 2.3 times more
+   - An evaluation costs 1.2 to 1.4 times as much in a picture, so in wall time the driven mode is 33 times
+     faster at a cutoff of 1024, and 1.3 times at 32.
+   - It is not always a gain. A small system driven as strongly as it is detuned is up to 2.7 times slower
      in the interaction picture at a tight accuracy; and under the master equation the decay in the
-     propagator costs 2.2 to 2.6 times more on resonance, so there the default is the unitary part. **For
-     the paper:** "numerically essential" holds for large cutoffs and for decay, the regime the framework is
-     for, and the manuscript should say where it doesn't hold. The picture is an option for that reason.
+     propagator makes it 3.1 to 3.6 times slower on resonance, so there the default is the unitary part.
+     **For the paper:** "numerically essential" holds for large cutoffs and for decay, the regime the
+     framework is for, and the manuscript should say where it doesn't hold. The picture is an option for
+     that reason.
+   - Two findings came out of the timing: subnormal numbers slow an evaluation, by an amount that depends on
+     the processor (#105, to decide), and the master equation's transformation of ρ around the jump terms
+     costs a third of an evaluation, which can be avoided for the usual jumps (#107). The paper's figures
+     are to be measured again at the freeze, on both machines (#80).
 
 ✔ `jc_qjmc` with and without the picture agrees within the ODE tolerance: to 5e-9 at a tolerance of 1e-10,
 with the same jumps, and `jc_master` to 9e-12 (`tests/regression/pictures.py`, in CI). The results of #91 are
-in the repository, without wall times.
+in the repository. Both hold.
 
 ### Phase 4: Ensembles and autostop (M4)
 

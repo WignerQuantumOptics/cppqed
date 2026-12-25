@@ -3,6 +3,7 @@
 """What the interaction picture brings end to end (#91): the tables.
 
 usage: report.py RESULTS.json [ACCURACY ...]
+       report.py --ratio RESULTS.json OTHER.json
 
 Prints Markdown tables from a results file of run.py. The accuracies default to 1e-4 and 1e-7.
 
@@ -11,6 +12,12 @@ Prints Markdown tables from a results file of run.py. The accuracies default to 
 - For a session recorded with --timings: the time of an evaluation in each picture, and from the two the wall time at
   equal accuracy, evaluations times the time of one. A star marks a time whose processes span more than 10% of their
   median; a dash, one that the run could not resolve.
+- With --ratio: the time of an evaluation in RESULTS over that in OTHER, case by case. For a session as built against
+  one with subnormal numbers flushed to zero (run.py --preload), this is what subnormal numbers cost.
+
+The time of an evaluation is calculated here from what run.py recorded: the median time of the processes less that of
+the start of a process, over the evaluations. It counts as resolved if the run took at least 0.2 s beyond the start,
+twenty times the scatter of the start, and had a thousand evaluations.
 """
 import json
 import sys
@@ -49,7 +56,12 @@ def counts_table(cases, parameters, accuracy):
 
 
 def microseconds(case, picture):
-    return case.get('timing', {}).get(picture, {}).get('microsecondsPerEvaluation')
+    t = case.get('timing', {}).get(picture, {})
+    if 'seconds' not in t:
+        return None
+    net = t['seconds'] - t['secondsOfStart']
+    resolved = net >= .2 and net > 20 * t['spreadOfStart'] * t['secondsOfStart'] and t['evaluations'] >= 1000
+    return 1e6 * net / t['evaluations'] if resolved else None
 
 
 def timing_table(cases, parameters):
@@ -80,7 +92,33 @@ def wall_table(cases, parameters, accuracies):
     return markdown(head, rows)
 
 
+def ratio_table(cases, others, parameters):
+    head = [*parameters] + PICTURES
+    rows = []
+    for case, other in zip(cases, others):
+        assert all(case[k] == other[k] for k in parameters), 'the two sessions differ in their cases'
+        t, u = ({p: microseconds(c, p) for p in PICTURES} for c in (case, other))
+        rows.append([f'{case[k]:g}' for k in parameters] + ['—' if t[p] is None or u[p] is None else f'{t[p] / u[p]:.2f}' for p in PICTURES])
+    return markdown(head, rows)
+
+
+def ratio(first, second):
+    with open(first) as f:
+        results = json.load(f)
+    with open(second) as f:
+        others = json.load(f)
+    name = lambda r: f"{r['date']}, {r['label']}" + (f", `{r['preload']}` preloaded" if r.get('preload') else ', as built')
+    print(f"The time of an evaluation: session {name(results)}, over session {name(others)}. Commit `{results['commit'][:8]}`.\n")
+    for system, title, parameters in SYSTEMS:
+        cases, other = ([c for c in r['cases'] if c['system'] == system and 'timing' in c] for r in (results, others))
+        if cases:
+            print(f'## {title}\n')
+            print(ratio_table(cases, other, parameters) + '\n')
+
+
 def main():
+    if sys.argv[1] == '--ratio':
+        return ratio(sys.argv[2], sys.argv[3])
     with open(sys.argv[1]) as f:
         results = json.load(f)
     accuracies = [float(a) for a in sys.argv[2:]] or [1e-4, 1e-7]

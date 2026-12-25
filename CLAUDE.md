@@ -60,7 +60,8 @@ examples/         jc_qjmc.cc, the reference executable; jc_master.cc, the same s
                   new one needs CMake to be run again)
 tests/            unit/ and physics/ (Catch2, one binary), regression/ (CTest, Python 3)
 benchmarks/       picture/: what the interaction picture brings end to end (#91): driver, raw results, tables;
-                  bundle.sh and session.sh carry a timing session to a machine without the repository
+                  bundle.sh and session.sh carry a timing session to a machine without the repository (the
+                  cloud machine: András runs it there, detached, and brings results.tar.gz back)
 ```
 
 The reference executable is `examples/jc_qjmc.cc`, target `jc_qjmc` (qubit on axis 0,
@@ -130,13 +131,16 @@ cmake --build build --target <executable>
     frequencies only: a unitary U), `Sch` (nothing: no propagator). Whatever the picture, Hamiltonian and
     propagator together are the same generator, each part of it exactly once (#58). The types don't depend
     on the picture: in `Sch` the spectrum is empty and the term has no frequencies, at no cost.
-  - Which picture is cheaper depends on the system (`benchmarks/picture/`, #91; evaluations at equal
-    accuracy). In `Sch` the cost grows with the cutoff (an explicit step is bound by N|z|, populated or
-    not), in `IP` it doesn't: 35× fewer for a driven mode at a cutoff of 1024, hundreds of times for free
-    decay. A drive as strong as the detuning leaves the ODE as fast as before: nothing gained at a small
-    cutoff, and up to 2.3× more at a tight accuracy.
+  - Which picture is cheaper depends on the system (`benchmarks/picture/`, #91: evaluations at equal
+    accuracy, and wall time on the cloud machine). In `Sch` the cost grows with the cutoff (an explicit
+    step is bound by N|z|, populated or not), in `IP` it doesn't: a driven mode at a cutoff of 1024 takes
+    35× fewer evaluations and is 33× faster, free decay hundreds of times. A drive as strong as the detuning
+    leaves the ODE as fast as before: little gained at a small cutoff, and up to 2.7× slower at a tight
+    accuracy (break-even at a cutoff of about 100).
+  - An evaluation costs 1.2–1.4× as much in a picture (the update of the coefficients; in Master the
+    transformations of ρ, #107), so a gain in evaluations below about 1.3 is a loss in time.
   - The decay in the propagator helps a trajectory and hurts the master equation, where a stationary ρ
-    becomes `ρ_mn e^{(λ_m+λ_n*)τ}`: on resonance `IP` costs 2.2–2.6× more there, and never less than `UIP`.
+    becomes `ρ_mn e^{(λ_m+λ_n*)τ}`: on resonance `IP` is 3.1–3.6× slower there, and never faster than `UIP`.
     So the default is `IP`, and an executable of the master equation asks for `UIP`
     (`mode::Pars pm{op,"m","UIP"}`, as in `jc_master.cc`), which is what v2 did.
 - **Continuous interaction-picture reset.** This is numerically essential:
@@ -255,9 +259,10 @@ formulas and ensembles (`tests/physics/testMaster.cc`).
 Known problems:
 - The stepwise QJMC algorithm of v2 is **not ported to v3** (decided 2026-12-19); its path is removed (#58).
   Don't reinstate it. `qjmc::Algorithm` has one value.
-- Subnormal numbers are not flushed to zero, and amplitudes that decay pass through them: an evaluation is
-  up to ten times slower for a mode decaying to the vacuum in a long run, and twice for a cutoff above about
-  300, where a band of levels is subnormal all the time (#105, measured on the laptop; undecided).
+- Subnormal numbers are not flushed to zero, and amplitudes that decay pass through them: a mode decaying
+  to the vacuum in a long run, and a band of levels around the 300th of a driven mode all the time. What that
+  costs depends on the processor: on the cloud machine (AMD Zen 2) an evaluation is up to 1.9× slower for the
+  decaying mode and 5% at a cutoff of 1024; on the laptop (Intel) 10× and 1.9× (#105; undecided).
 - `makeEnsemble` is commented out, so ensemble runs are disabled.
 - Autostop is **broken**: `AutostopHandlerGeneric` assumes a numeric TDP, but TDPs are
   labelled Hana tuples.

@@ -47,9 +47,7 @@ a band of levels around the 300th of a driven mode all the time (with one photon
 from there on). It is part of what an evaluation costs as the executables are built
 ([#105](https://github.com/WignerQuantumOptics/cppqed/issues/105)). `flushSubnormals.c` makes a small library
 that, preloaded, has subnormal numbers flushed to zero, and `run.py --preload` runs a session with it: the two
-sessions side by side show what they cost. On the development laptop, which is too noisy for figures to
-quote, an evaluation of a mode decaying to the vacuum took 1.8 µs as built and 0.17 µs flushed (cutoff 32, a
-run of 200 lifetimes), and one of a driven mode at a cutoff of 1024 in the interaction picture 13 µs and 6.8 µs.
+sessions side by side show what they cost (see the results below).
 
 ### A timing session on another machine
 
@@ -88,8 +86,21 @@ looks for the toolchain, are at its head. It never overwrites results.
 
 ## Results
 
-Session of 2026-12-25: [results/2026-12-25-development-laptop.md](results/2026-12-25-development-laptop.md),
-from [results/2026-12-25-development-laptop.json](results/2026-12-25-development-laptop.json).
+Two machines so far:
+- the development laptop (GCC 13), counts only:
+  [tables](results/2026-12-25-development-laptop.md), [raw](results/2026-12-25-development-laptop.json);
+- the cloud machine `zen2-vm` (16 virtual cores of an AMD EPYC of the Zen 2 generation under KVM, GCC 16.2,
+  Boost 1.92, Eigen 5.0.1; [build](results/2026-12-25-zen2-vm-build.txt)), counts and timings, pinned to one
+  core, medians of five processes: [tables](results/2026-12-25-zen2-vm.md),
+  [raw](results/2026-12-25-zen2-vm.json); the same with subnormal numbers flushed to zero:
+  [tables](results/2026-12-25-zen2-vm-flushed.md), [raw](results/2026-12-25-zen2-vm-flushed.json); and the
+  one over the other: [what subnormal numbers cost](results/2026-12-25-zen2-vm-subnormals.md).
+
+The counts agree between the two machines and compilers: 139 of 144 cost figures are the same, the rest
+within 1.3%. The timing runs on the cloud machine agree among their five processes within 3.5%, nine in ten within 1.6%.
+
+### Evaluations at equal accuracy
+
 Evaluations in the Schrödinger picture divided by those in the interaction picture:
 
 | | to an accuracy of 1e-4 | to 1e-7 |
@@ -101,27 +112,86 @@ Evaluations in the Schrödinger picture divided by those in the interaction pict
 | Jaynes–Cummings (master), cutoff 12, g = 5, δ = 0 / −10 / −30 / −100 / −300 | 0.45 / 1.1 / 2.2 / 4.4 / 8.1 | 0.39 / 1.1 / 2.3 / 4.3 / 5.3 |
 | Jaynes–Cummings (master), δ = −30, g = 5, cutoff 6 / 12 / 24 | 1.3 / 2.2 / 4.2 | 2.4 / 2.3 / 2.7 |
 
+### The time of an evaluation
+
+On `zen2-vm`, the time of an evaluation in a picture over that in the Schrödinger picture:
+
+| | UIP | IP |
+|---|---|---|
+| a single mode, detuned, cutoff 32 to 512 | 1.28 to 1.33 | 1.20 to 1.27 |
+| a single mode, cutoff 1024 | 1.12 | 1.07 |
+| a single mode on resonance (δ = 0), cutoff 64 | 1.00 | 1.36 |
+| Jaynes–Cummings under the master equation, detuned, cutoff 6 to 24 | 1.34 to 1.41 | 1.25 to 1.36 |
+| the same on resonance, cutoff 12 | 1.00 | 1.38 |
+
+In absolute terms an evaluation of the single mode takes 0.39 µs at a cutoff of 32 and 10.7 µs at 1024 in the
+Schrödinger picture, and one of the master equation 5.7 µs, 16 µs and 54 µs at cutoffs of 6, 12 and 24.
+
+### Wall time at equal accuracy
+
+The two together, on `zen2-vm`: evaluations times the time of one, in the Schrödinger picture divided by the
+same in the interaction picture.
+
+| | to an accuracy of 1e-4 | to 1e-7 |
+|---|---|---|
+| driven mode, δ = −10, cutoff 32 / 64 / 128 / 256 / 512 / 1024 | 1.3 / 2.4 / 4.3 / 8.1 / 16 / 33 | 0.37 / 0.64 / 1.2 / 2.2 / 4.2 / 9.0 |
+| driven mode, cutoff 64, δ = 0 / −1 / −100 / −1000 | 0.82 / 1.4 / 2.9 / 2.2 | 0.59 / 0.69 / 0.73 / 0.54 |
+| Jaynes–Cummings (master), cutoff 12, g = 5, δ = 0 / −10 / −30 / −100 / −300 | 0.32 / 0.84 / 1.7 / 3.4 / 6.3 | 0.28 / 0.90 / 1.8 / 3.3 / 4.1 |
+| the same in the unitary part of the picture (`UIP`) | 1.00 / 0.80 / 1.5 / 3.3 / 6.0 | 1.00 / 0.86 / 1.7 / 3.1 / 3.9 |
+| Jaynes–Cummings (master), δ = −30, g = 5, cutoff 6 / 12 / 24 | 1.0 / 1.7 / 3.1 | 1.9 / 1.8 / 2.0 |
+
+For the mode that decays freely the interaction picture's run takes no time that could be measured (222
+evaluations, however long the run). In `UIP` it is 9 to 21 times faster than the Schrödinger picture at
+δ = −10, and about 200 times at δ = −100.
+
+### What subnormal numbers cost
+
+The time of an evaluation as built over that with subnormal numbers flushed to zero, on `zen2-vm`:
+
+| | Sch | UIP | IP |
+|---|---|---|---|
+| driven mode, cutoff up to 512 | 1.00 to 1.02 | 0.99 to 1.00 | 1.00 to 1.01 |
+| driven mode, cutoff 1024 | 1.00 | 1.04 | 1.05 |
+| a mode decaying to the vacuum, in a long run | 1.16 to 1.91 | 1.17 to 1.22 | not resolved |
+| Jaynes–Cummings under the master equation | 0.99 to 1.01 | 0.99 to 1.00 | 0.99 to 1.00 |
+
+On the development laptop, an Intel processor of the 12th generation, the same runs gave 10 for the mode
+decaying to the vacuum (1.8 µs against 0.17 µs, cutoff 32) and 1.9 for the driven mode at a cutoff of 1024 in
+the interaction picture (13 µs against 6.8 µs). That machine is too noisy for figures to quote, but not by
+such factors: what a subnormal number costs depends on the processor, and Intel's cost far more than this AMD's
+([#105](https://github.com/WignerQuantumOptics/cppqed/issues/105)).
+
 ## Reading them
 
 - **In the Schrödinger picture the cost grows with the cutoff, in the interaction picture it doesn't.** An
   explicit integrator's step is bounded by the fastest free frequency or decay rate of the truncated space,
   N|z| for a mode of cutoff N, whether or not the upper levels are populated. The driven mode takes 4 674 to
   103 866 evaluations from a cutoff of 32 to 1024 in the Schrödinger picture, and 2 922 to 2 940 in the
-  interaction picture, to an accuracy of 1e-4.
+  interaction picture, to an accuracy of 1e-4. In wall time that is 1.3 times faster at 32 and 33 times at 1024.
 - **Where the propagator takes everything, the gain is the largest.** A mode that only decays leaves the ODE
   engine nothing to integrate: 27 steps at any cutoff and detuning, which are the steps to the ten instants of
   output and the tries for the instants of the three jumps.
+- **An evaluation costs a fifth to two fifths more in a picture.** For a single mode this is the update of
+  the coefficients, of an operator as large as the state: 1.2 to 1.3 times. Under the master equation it is
+  the two transformations of ρ around the jump terms: 1.25 to 1.4 times
+  ([#107](https://github.com/WignerQuantumOptics/cppqed/issues/107)). The unitary part costs a little more
+  than the whole, because the decay stays in the term as one more diagonal to apply. Where the propagator
+  takes nothing (`UIP` on resonance) it costs nothing.
+- **So a gain in evaluations below about 1.3 is a loss in time.** The Jaynes–Cummings system detuned by 10
+  linewidths needs 1.06 to 1.16 times fewer evaluations in a picture, and takes 1.1 to 1.25 times longer.
+  From 30 linewidths on the picture wins: 1.5 to 1.8 times at 30, 3 to 6 times at 100 and 300.
 - **A strong drive is as fast as what the propagator took.** To hold one photon against a detuning δ the
   drive has to be about |δ|, and then the ODE in the interaction picture has rates of the same size as the
-  free evolution it got rid of. At a small cutoff nothing is gained, and at a tight accuracy the interaction
-  picture costs more, up to 2.3 times at a cutoff of 32 (0.44 in the table): the Schrödinger picture, whose
-  steps are bounded by stability, is more accurate than asked at no extra cost, and a state that is near
-  stationary there, where drive and detuning cancel, is not stationary in the interaction picture.
+  free evolution it got rid of. At a small cutoff little is gained, and at a tight accuracy the interaction
+  picture is slower, 2.7 times at a cutoff of 32 (0.37 in the table), breaking even at a cutoff of about 100:
+  the Schrödinger picture, whose steps are bounded by stability, is more accurate than asked at no extra
+  cost, and a state that is near stationary there, where drive and detuning cancel, is not stationary in the
+  interaction picture.
 - **The decay in the propagator helps a trajectory and hurts the master equation.**
   - For the driven mode, `IP` needs up to 3 times fewer evaluations than `UIP` at an accuracy of 1e-4 (2 940
     against 8 736 at a cutoff of 1024), and for free decay 2 to 12 times fewer.
-  - Under the master equation `UIP` and `IP` cost the same when detuned, and on resonance `IP` costs 2.2 to
-    2.6 times more than the other two (0.45 and 0.39 in the table), which are then the same. A density
+  - Under the master equation `UIP` and `IP` take the same time when detuned, and on resonance `IP` takes 3.1
+    to 3.6 times longer than the other two (0.32 and 0.28 in the table), which are then the same. A density
     operator in the interaction picture is ρ_I,mn = ρ_mn e^{(λ_m+λ_n*)τ}: with decay in the propagator, a
     stationary ρ becomes one that grows exponentially within a step, at up to twice the fastest decay rate,
     and the ODE engine has to follow that.
@@ -131,11 +201,7 @@ Evaluations in the Schrödinger picture divided by those in the interaction pict
 
 ## Still to measure
 
-- The time of an evaluation on a reference machine: no session with `--timings` is in `results/` yet. The
-  library measured the update of the coefficients for single terms: at most 2% where a term is applied slice
-  by slice to a larger state, and up to 3 times the application where the operator is as large as the state,
-  as for a single mode
-  ([performance page](https://github.com/WignerQuantumOptics/cppqed-multidiagonal/blob/main/benchmarks/performance.md)).
+- The same on an Intel machine (`bench`), where subnormal numbers cost more.
 - A quantum-jump trajectory of the Jaynes–Cummings system with many jumps. It has no reference to be accurate
   against, since a small difference decides which jump comes next; at the default tolerances and on
   resonance (κ = γ = 1, g = 5, cutoff 12, T = 3) the three pictures take 361 to 363 steps.

@@ -1,0 +1,8 @@
+revision:     b72e04306ed0c3da04dcde041760ccd427691c79
+dependencies: cppqed-multidiagonal 266ad64194ecca65c997049e0308452ae938b581 popl bda5f43099d67419089a44c9e54474e4998a9a26 pcg-cpp 428802d1a5634f96bcd0705fab379ff0113bcf13 xoshiro-cpp 19bcbb2ce0ed158233187f524fd0964c105a65b3 
+compiler:     /home/ubuntu/opt/toolchain/bin/g++: g++ (GCC) 16.2.0
+build type:   Release
+-march:       x86-64-v3
+              Memory allocator: the system's (no jemalloc found)
+              Found Boost: /home/ubuntu/opt/toolchain/lib/cmake/Boost-1.92.0/BoostConfig.cmake (found suitable version "1.92.0", minimum required is "1.83") found components: json serialization
+              Eigen 5.0.1
