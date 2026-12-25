@@ -1,6 +1,8 @@
 Session: 2026-12-25, commit `28ca58b7`, development laptop (WSL2), counts only; wall times not recorded for quotation.
 
-**A driven, damped mode (`mode_qjmc`), one photon in the steady state, to an accuracy of 0.0001**
+## A driven, damped mode (`mode_qjmc`), one photon in the steady state
+
+**Evaluations and steps, to an accuracy of 0.0001**
 
 | cutoff | delta | Sch evaluations | UIP evaluations | IP evaluations | Sch steps | UIP steps | IP steps | Sch ÷ UIP | Sch ÷ IP |
 |---|---|---|---|---|---|---|---|---|---|
@@ -15,7 +17,7 @@ Session: 2026-12-25, commit `28ca58b7`, development laptop (WSL2), counts only; 
 | 64 | -100 | 121 476 | 34 056 | 34 308 | 20 205 | 5 640 | 5 684 | 3.57 | 3.54 |
 | 64 | -1000 | 1 837 338 | 672 132 | 662 850 | 306 191 | 111 624 | 110 072 | 2.73 | 2.77 |
 
-**A driven, damped mode (`mode_qjmc`), one photon in the steady state, to an accuracy of 1e-07**
+**Evaluations and steps, to an accuracy of 1e-07**
 
 | cutoff | delta | Sch evaluations | UIP evaluations | IP evaluations | Sch steps | UIP steps | IP steps | Sch ÷ UIP | Sch ÷ IP |
 |---|---|---|---|---|---|---|---|---|---|
@@ -30,7 +32,9 @@ Session: 2026-12-25, commit `28ca58b7`, development laptop (WSL2), counts only; 
 | 64 | -100 | 121 476 | 135 654 | 135 636 | 20 205 | 22 567 | 22 563 | 0.90 | 0.90 |
 | 64 | -1000 | 1 839 450 | 2 737 362 | 2 731 188 | 306 328 | 455 816 | 454 784 | 0.67 | 0.67 |
 
-**A mode decaying from four photons, without a drive (`mode_qjmc`), to an accuracy of 0.0001**
+## A mode decaying from four photons, without a drive (`mode_qjmc`)
+
+**Evaluations and steps, to an accuracy of 0.0001**
 
 | cutoff | delta | Sch evaluations | UIP evaluations | IP evaluations | Sch steps | UIP steps | IP steps | Sch ÷ UIP | Sch ÷ IP |
 |---|---|---|---|---|---|---|---|---|---|
@@ -40,7 +44,7 @@ Session: 2026-12-25, commit `28ca58b7`, development laptop (WSL2), counts only; 
 | 64 | 0 | 540 | 540 | 162 | 90 | 90 | 27 | 1.00 | 3.33 |
 | 64 | -100 | 90 930 | 540 | 162 | 15 131 | 90 | 27 | 168.39 | 561.30 |
 
-**A mode decaying from four photons, without a drive (`mode_qjmc`), to an accuracy of 1e-07**
+**Evaluations and steps, to an accuracy of 1e-07**
 
 | cutoff | delta | Sch evaluations | UIP evaluations | IP evaluations | Sch steps | UIP steps | IP steps | Sch ÷ UIP | Sch ÷ IP |
 |---|---|---|---|---|---|---|---|---|---|
@@ -50,7 +54,9 @@ Session: 2026-12-25, commit `28ca58b7`, development laptop (WSL2), counts only; 
 | 64 | 0 | 540 | 540 | 162 | 90 | 90 | 27 | 1.00 | 3.33 |
 | 64 | -100 | 109 200 | 540 | 162 | 18 184 | 90 | 27 | 202.22 | 674.07 |
 
-**Jaynes–Cummings under the master equation (`jc_master`), to an accuracy of 0.0001**
+## Jaynes–Cummings under the master equation (`jc_master`)
+
+**Evaluations and steps, to an accuracy of 0.0001**
 
 | cutoff | delta | g | Sch evaluations | UIP evaluations | IP evaluations | Sch steps | UIP steps | IP steps | Sch ÷ UIP | Sch ÷ IP |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -64,7 +70,7 @@ Session: 2026-12-25, commit `28ca58b7`, development laptop (WSL2), counts only; 
 | 6 | -30 | 5 | 1 584 | 1 248 | 1 254 | 252 | 189 | 188 | 1.27 | 1.26 |
 | 24 | -30 | 5 | 5 196 | 1 254 | 1 248 | 854 | 190 | 190 | 4.14 | 4.16 |
 
-**Jaynes–Cummings under the master equation (`jc_master`), to an accuracy of 1e-07**
+**Evaluations and steps, to an accuracy of 1e-07**
 
 | cutoff | delta | g | Sch evaluations | UIP evaluations | IP evaluations | Sch steps | UIP steps | IP steps | Sch ÷ UIP | Sch ÷ IP |
 |---|---|---|---|---|---|---|---|---|---|---|

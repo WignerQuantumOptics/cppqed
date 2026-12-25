@@ -59,7 +59,8 @@ examples/         jc_qjmc.cc, the reference executable; jc_master.cc, the same s
                   equation; mode_qjmc.cc, a single mode, the simplest one (CMake builds every *.cc here; a
                   new one needs CMake to be run again)
 tests/            unit/ and physics/ (Catch2, one binary), regression/ (CTest, Python 3)
-benchmarks/       picture/: what the interaction picture brings end to end (#91): driver, raw results, tables
+benchmarks/       picture/: what the interaction picture brings end to end (#91): driver, raw results, tables;
+                  bundle.sh and session.sh carry a timing session to a machine without the repository
 ```
 
 The reference executable is `examples/jc_qjmc.cc`, target `jc_qjmc` (qubit on axis 0,
@@ -254,6 +255,9 @@ formulas and ensembles (`tests/physics/testMaster.cc`).
 Known problems:
 - The stepwise QJMC algorithm of v2 is **not ported to v3** (decided 2026-12-19); its path is removed (#58).
   Don't reinstate it. `qjmc::Algorithm` has one value.
+- Subnormal numbers are not flushed to zero, and amplitudes that decay pass through them: an evaluation is
+  up to ten times slower for a mode decaying to the vacuum in a long run, and twice for a cutoff above about
+  300, where a band of levels is subnormal all the time (#105, measured on the laptop; undecided).
 - `makeEnsemble` is commented out, so ensemble runs are disabled.
 - Autostop is **broken**: `AutostopHandlerGeneric` assumes a numeric TDP, but TDPs are
   labelled Hana tuples.
