@@ -25,7 +25,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build libboost-dev libboost-iostreams-dev libboost-json-dev libboost-serialization-dev libeigen3-dev libjemalloc-dev g++-13 g++-14 clang-18
+          sudo apt-get install -y ninja-build libboost-dev libboost-json-dev libboost-serialization-dev libeigen3-dev libjemalloc-dev g++-13 g++-14 clang-18
 
       - name: Configure
         run: >
@@ -57,7 +57,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build libboost-dev libboost-iostreams-dev libboost-json-dev libboost-serialization-dev libeigen3-dev g++-13
+          sudo apt-get install -y ninja-build libboost-dev libboost-json-dev libboost-serialization-dev libeigen3-dev g++-13
 
       - name: Fetch the sources once, then copy them
         run: |

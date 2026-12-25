@@ -3,7 +3,8 @@
 message(STATUS "Configuring CPPQEDutils")
 
 # ### Library detection
-find_package(Boost ${BOOST_MINIMAL} REQUIRED COMPONENTS iostreams json serialization)
+# Of Boost.Iostreams only headers are used (CommentingStream.h), so its compiled library is not asked for (#106)
+find_package(Boost ${BOOST_MINIMAL} REQUIRED COMPONENTS json serialization)
 
 # Eigen ≥ 3.4, checked after find_package rather than requested in it: Eigen's package version file accepts only its
 # own major version, so a request for 3.4 rejects Eigen 5 (#92). cppqed-multidiagonal asks for no version either.
