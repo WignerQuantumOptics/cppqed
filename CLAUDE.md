@@ -143,7 +143,8 @@ cmake --build build --target <executable>
   and an ensemble average.
 - **Composition.**
   - `Broadcaster<RANK, ra...>` lifts rank-|ra| descriptors to RANK. What it returns owns a copy of the leaf
-    (moved in if an rvalue; `copy()` for a move-only owner), never a reference to it (#37).
+    (moved in if an rvalue; `copy()` for a move-only owner), never a reference to it (#37). The axes are
+    constrained at the class template: at least one, fewer than RANK, each below RANK, none twice (#104).
   - Hamiltonians and ExpectationValues are recursive Hana sequences, so nesting
     composites works to any depth.
   - The offsets of the slices depend on the strides of the state. A Broadcaster nested in another one
@@ -275,7 +276,13 @@ Later or under discussion, so **don't start these unasked**:
     for a composite nested in another one (#36), against the leaf applied to slices built by hand; and
     that what is lifted owns its leaf (#37)
   - `testODE.cc`: the relative and the absolute tolerance of the ODE engine, each acting as its own (#31);
-    a first step backward, a state that is not finite, and that FSAL steppers are refused (#49)
+    a first step backward, a state that is not finite, and that FSAL steppers are refused (#49); a driven,
+    damped oscillator followed to 1000 random instants, where a short interval must leave the trial step
+    as it was (#103)
+  - `testCompileTime.cc`: what the type system refuses, as `static_assert`s on the constraints, so the file
+    passes by compiling (#103, #104): the number of indices of a view, the rank of every term of a
+    Hamiltonian, the axes of a Broadcaster and the rank of what it lifts, the rank of what a trajectory is
+    made from. A new constraint that users can run into gets its assert here.
   - `testPars.cc`: `Pars` structs can't be copied or moved, and parsing writes into them (#50)
   - `testTrajectory.cc`: a log through an archive and back, bit for bit (#95); the multiples of Dt (#96)
   - `testHeaders.cc`, compiled twice as two translation units, so a non-inline
@@ -299,6 +306,17 @@ Later or under discussion, so **don't start these unasked**:
   - An ensemble of trajectories is compared with the master equation, to 5 standard errors: a strongly
     driven, decaying qubit (the regime of the Mollow triplet), a mode going to thermal equilibrium, and
     Jaynes–Cummings with drive, detunings and four jump operators.
+  - Taken over from v2's suites (#103, which lists what waits for later phases), all deterministic:
+    - `testComposites.cc`: subsystems without coupling evolve as each does alone, at rank 2, 3 and 4; and a
+      composite as matrices: its H/i, jumps and rates against −iH − ½ΣJ†J and J of Kronecker products
+      (`matrixOfHamiltonian`, `matrixOfJump`, `onAxis`), to 1e-13, with couplings lifted over two axes that
+      are adjacent, apart, or in descending order
+    - a Hamiltonian that depends on time (a mode with a second drive at another frequency); the linear regime
+      (a weakly driven qubit as a damped oscillator, Jaynes–Cummings as two coupled ones, `linearRelaxation`);
+      the reference itself against the Bose–Einstein distribution
+  - A truncated coherent state is an eigenstate of the truncated a except for its top level, which a jump
+    empties; jumps in quick succession empty one more level each. So a test that relies on “a jump leaves a
+    coherent state as it was” needs several levels above those that matter, or few photons.
   - `Physics.h` has the tools: `sample` and `ensemble` run trajectories in memory, and `MasterEquation`
     integrates the master equation with dense matrices built from the definitions (`lowering`, `kron`),
     independently of the framework's operators, Hamiltonians and Broadcasters. A new subsystem or
