@@ -29,20 +29,6 @@ std::vector<double> modeValues(const CMatrix& rho, const CMatrix& a)
   return {expectation(rho,n).real(),expectation(rho,n*n).real(),alpha.real(),alpha.imag()};
 }
 
-/// The largest deviation of an ensemble average from the reference, in units of its standard error (plus a floor for
-/// the values that hardly fluctuate), and the largest standard error
-struct Deviation {double inErrors=0, error=0;};
-
-Deviation deviation(const Averaged& a, const std::vector<std::vector<double>>& reference, double floor=1e-3)
-{
-  Deviation res;
-  for (size_t k=0; k<a.mean.size(); ++k) for (size_t j=0; j<a.mean[k].size(); ++j) {
-    res.inErrors=std::max(res.inErrors,std::abs(a.mean[k][j]-reference[k][j])/(a.error[k][j]+floor));
-    res.error=std::max(res.error,a.error[k][j]);
-  }
-  return res;
-}
-
 } // anonymous
 
 
@@ -126,6 +112,53 @@ TEST_CASE("Jaynes–Cummings: the vacuum Rabi oscillation, and its frequency 2|g
     CAPTURE(g,n);
     CHECK(deviation<1e-7);
     CHECK(s.jumps==0);
+  }
+}
+
+
+TEST_CASE("Schrödinger equation: the Rabi oscillations of closed systems, with the norm conserved — #26", "[physics][closed]")
+{
+  const DeterministicRun r{8.,.1};
+
+  SECTION("a driven qubit") {
+    for (auto [delta,eta] : {std::pair{0.,dcomp{1.2}}, std::pair{3.,dcomp{.7,.4}}, std::pair{-1.5,dcomp{0.,-.9}}}) {
+      const auto [dim,ha,li,ev,descr]=qbit::make(delta,eta,0.,0.,json::object{});
+      const Evolved e{evolveClosed<1>(ha,ev,qbit::init(dcomp{0.}),r)};
+
+      const double Omega=std::sqrt(4*sqrAbs(eta)+sqr(delta));
+      double deviation=0;
+      for (size_t k=0; k<e.times.size(); ++k) {
+        const double sine=std::sin(Omega*e.times[k]/2), cosine=std::cos(Omega*e.times[k]/2);
+        const dcomp sigma{(2.*eta/Omega)*sine*dcomp{cosine,delta/Omega*sine}};
+        deviation=std::max({deviation, std::abs(e.values[k][0]-(1-4*sqrAbs(eta)/sqr(Omega)*sqr(sine))), std::abs(dcomp{e.values[k][1],e.values[k][2]}-sigma)});
+      }
+      CAPTURE(delta,eta);
+      CHECK(deviation<1e-7);
+      CHECK(std::abs(e.normSqr-1)<1e-8);
+    }
+  }
+
+  SECTION("a qubit and a mode exchanging one excitation at 2|g|√(n+1)") {
+    const size_t cutoff=8, n=2;
+    const dcomp g{.8,1.1};
+    const auto [dimQ,haQ,liQ,evQ,descrQ]=qbit::make(0.,0.,0.,0.,json::object{});
+    const auto [dimM,haM,liM,evM,descrM]=mode::make(cutoff,0.,0.,0.,0.,0.,json::object{});
+
+    StateVector<2> psi{qbit::init(dcomp{1.}) % mode::fock(n,cutoff)};
+    Broadcaster<2,0> bQ{psi.extents};
+    Broadcaster<2,1> bM{psi.extents};
+    const auto ha{hana::make_tuple(jaynescummings::hamiltonian<0,1>(cutoff,g))};
+    const auto ev{hana::make_tuple(bQ(evQ),bM(evM))};
+
+    const Evolved e{evolveClosed<2>(ha,ev,std::move(psi),r)};
+
+    double deviation=0;
+    for (size_t k=0; k<e.times.size(); ++k) {
+      const double exchanged=sqr(std::sin(std::abs(g)*std::sqrt(n+1.)*e.times[k]));
+      deviation=std::max({deviation, std::abs(e.values[k][0]-exchanged), std::abs(e.values[k][3]-(n+exchanged))});
+    }
+    CHECK(deviation<1e-7);
+    CHECK(std::abs(e.normSqr-1)<1e-8);
   }
 }
 

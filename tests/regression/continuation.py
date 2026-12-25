@@ -2,7 +2,10 @@
 # Copyright András Vukics 2026. Distributed under the Boost Software License, Version 1.0. (See accompanying file LICENSE.txt)
 """Continuation of a run from its state file (#43, #47, #48, #95, #96).
 
-usage: continuation.py EXECUTABLE
+usage: continuation.py EXECUTABLE [OPTION VALUE]...
+
+The options replace those of the system below: the master equation, whose state has the square of the size, is
+tested with a smaller cutoff.
 
 A run continues an earlier one when its trajectory file exists. The scenarios:
 
@@ -183,6 +186,8 @@ def stopped(executable):
 
 def main():
     executable = os.path.abspath(sys.argv[1])
+    for option, value in zip(sys.argv[2::2], sys.argv[3::2]):
+        SYSTEM[SYSTEM.index(option) + 1] = value
     failed = 0
     for scenario in (killed, no_state, foreign_state, stale_state, ndt, stopped):
         with tempfile.TemporaryDirectory() as directory:

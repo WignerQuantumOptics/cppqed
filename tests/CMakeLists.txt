@@ -16,7 +16,7 @@ target_compile_definitions(cppqedTestsHeadersCopy PRIVATE ODR_COPY="2")
 target_link_libraries(cppqedTestsHeadersCopy PRIVATE CPPQED::CPPQEDelements Catch2::Catch2)
 
 add_executable(cppqedTests unit/testOperators.cc unit/testSlicing.cc unit/testComposite.cc unit/testDissipation.cc unit/testODE.cc unit/testPars.cc unit/testTrajectory.cc
-                           unit/testRandom.cc unit/testCompileTime.cc physics/testPhysics.cc physics/testComposites.cc
+                           unit/testRandom.cc unit/testCompileTime.cc physics/testPhysics.cc physics/testComposites.cc physics/testMaster.cc
                            unit/testHeaders.cc
                            $<TARGET_OBJECTS:cppqedTestsHeadersCopy>)
 target_link_libraries(cppqedTests PRIVATE CPPQED::CPPQEDelements Catch2::Catch2WithMain)
@@ -45,6 +45,9 @@ if(Python3_Interpreter_FOUND)
   # The streaming mode that --dc, --Dt and --NDt select (#45), and the digits of --streamSwitch (#46)
   add_test(NAME jc_qjmc_run_control
            COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/regression/runControl.py $<TARGET_FILE:jc_qjmc>)
+  # The master equation continues from its state file as a trajectory does, bit for bit (#26)
+  add_test(NAME jc_master_continuation
+           COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/regression/continuation.py $<TARGET_FILE:jc_master> --cutoffm 8)
 else()
   message(WARNING "Python 3 not found: regression tests disabled")
 endif()

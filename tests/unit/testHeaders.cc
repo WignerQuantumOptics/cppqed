@@ -1,5 +1,5 @@
 // Copyright András Vukics 2026. Distributed under the Boost Software License, Version 1.0. (See accompanying file LICENSE.txt)
-// Compiled twice into cppqedTests, so the framework headers that jc_qjmc uses appear in two translation units:
+// Compiled twice into cppqedTests, so the framework headers that the executables use appear in two translation units:
 // any non-inline definition at namespace scope in them is a "multiple definition" at link time (#51).
 #include "Composite.h"
 #include "JaynesCummings.h"
@@ -7,6 +7,8 @@
 #include "Qbit.h"
 #include "Spin.h"
 #include "QuantumJumpMonteCarlo.h"
+#include "Master.h"
+#include "Schrödinger.h"
 #include "Pars.h"
 
 #include <catch2/catch_test_macros.hpp>

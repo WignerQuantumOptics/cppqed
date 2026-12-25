@@ -144,6 +144,22 @@ auto reduce(const DensityOperator<RANK>& matrix)
 */
 
 
+/// The largest element, in absolute value, of the anti-Hermitian part (ρ−ρ†)/2: zero for a density operator
+/** Master records it after every step, before making ρ Hermitian again. */
+template<size_t RANK>
+double nonHermiticity(const DensityOperator<RANK>& rho)
+{
+  const size_t dim=multiarray::calculateExtent(getDimensions(rho));
+  const auto& data=rho.dataStorage();
+  double res=0;
+  for (size_t i=0; i<dim; ++i) {
+    res=std::max(res,std::abs(imag(data[i*(dim+1)])));
+    for (size_t j=i+1; j<dim; ++j) res=std::max(res,std::abs(data[i+dim*j]-conj(data[j+dim*i]))/2.);
+  }
+  return res;
+}
+
+
 /// TODO: in what way is this different from the Frobenius norm?
 template<size_t RANK>
 double purity(const DensityOperator<RANK>& rho)/*

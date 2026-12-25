@@ -1,11 +1,13 @@
 // Copyright András Vukics 2026. Distributed under the Boost Software License, Version 1.0. (See accompanying file LICENSE.txt)
 /// \file
-/// What the physics tests share (#52): trajectories and ensembles of them run in memory, and a reference that is the
-/// master equation with dense matrices, built from the definitions alone, independently of the framework’s operators,
-/// of its non-Hermitian Hamiltonians and of its composition.
+/// What the physics tests share (#52): trajectories, ensembles of them and the master equation run in memory, and a
+/// reference that is the master equation with dense matrices, built from the definitions alone, independently of the
+/// framework’s operators, of its non-Hermitian Hamiltonians and of its composition.
 #pragma once
 
+#include "Master.h"
 #include "QuantumJumpMonteCarlo.h"
+#include "Schrödinger.h"
 
 #include "pcg_random.hpp"
 
@@ -235,6 +237,105 @@ CMatrix matrixOfJump(Extents<RANK> extents, const Lindblad<RANK>& l, double t=0.
 
 /// The largest element of a matrix in absolute value
 inline double largest(const CMatrix& m) {return m.cwiseAbs().maxCoeff();}
+
+
+/// A density operator as a matrix: the row index, like the column index, has the index of axis 0 as its fast one
+template <size_t RANK>
+CMatrix matrix(const DensityOperator<RANK>& rho)
+{
+  const Eigen::Index dim=multiarray::calculateExtent(getDimensions(rho));
+  return Eigen::Map<const CMatrix>{rho.dataStorage().data(),dim,dim};
+}
+
+/// The density operator of a system of the given extents from a matrix
+template <size_t RANK>
+DensityOperator<RANK> densityOperator(Extents<RANK> extents, const CMatrix& m)
+{
+  DensityOperator<RANK> rho{extents,multiarray::zeroInit<dcomp>};
+  std::copy_n(m.data(),m.size(),rho.dataStorage().begin());
+  return rho;
+}
+
+/// The matrix that a superoperator adds to dρ/dt at the given ρ: JρJ† for that of a Lindblad
+template <size_t RANK>
+CMatrix superoperatorOn(Extents<RANK> extents, const Lindblad<RANK>& l, const CMatrix& rho, double t=0.)
+{
+  const DensityOperator<RANK> in{densityOperator(extents,rho)};
+  DensityOperator<RANK> out{extents,multiarray::zeroInit<dcomp>};
+  applySuperoperator<RANK>(l.superoperator,t,in,out.mutableView());
+  return matrix(out);
+}
+
+
+/// The parameters of a run in memory without random numbers (the master equation, the Schrödinger equation): streamed at intervals Dt up to T
+struct DeterministicRun
+{
+  DeterministicRun(double T, double Dt, double epsRel=1e-10, double epsAbs=1e-14) {p.T=T; p.dc=0; p.Dt=Dt; p.epsRel=epsRel; p.epsAbs=epsAbs;}
+
+  popl::OptionParser op{optionParser()};
+  trajectory::Pars<master::Pars> p{op};
+};
+
+/// What Master streamed, the density operator it arrived at, and what it logged of the defects of ρ after its steps
+struct Integrated
+{
+  std::vector<double> times;
+  std::vector<std::vector<double>> values;
+  CMatrix rho;
+  double maxNonHermiticity, maxTraceDeviation;
+};
+
+template <size_t RANK>
+Integrated integrate(const auto& ha, const Liouvillian<RANK>& li, const auto& ev, DensityOperator<RANK> rho, const DeterministicRun& r)
+{
+  auto traj{master::make<ODE_EngineBoost>(ha,li,ev,json::object{},std::move(rho),r.p)};
+  Integrated res;
+  for (const auto& [t,dtDid,tdp] : run(traj,r.p,trajectory::observerNoOp,false,true)) {
+    res.times.push_back(t);
+    flatten(tdp,res.values.emplace_back());
+  }
+  res.rho=matrix(traj.rho);
+  const auto log{logOutro(traj).at("Master").as_object()};
+  res.maxNonHermiticity=log.at("maxNonHermiticity").as_double(); res.maxTraceDeviation=log.at("maxTraceDeviation").as_double();
+  return res;
+}
+
+
+/// What the Schrödinger equation streamed, and the squared norm of the state it arrived at
+struct Evolved
+{
+  std::vector<double> times;
+  std::vector<std::vector<double>> values;
+  double normSqr;
+};
+
+template <size_t RANK>
+Evolved evolveClosed(const auto& ha, const auto& ev, StateVector<RANK> psi, const DeterministicRun& r)
+{
+  auto traj{schrödinger::make<ODE_EngineBoost>(ha,ev,json::object{},std::move(psi),r.p)};
+  Evolved res;
+  for (const auto& [t,dtDid,tdp] : run(traj,r.p,trajectory::observerNoOp,false,true)) {
+    res.times.push_back(t);
+    flatten(tdp,res.values.emplace_back());
+  }
+  res.normSqr=normSqr(traj.psi);
+  return res;
+}
+
+
+/// The largest deviation of an ensemble average from the reference, in units of its standard error (plus a floor for
+/// the values that hardly fluctuate), and the largest standard error
+struct Deviation {double inErrors=0, error=0;};
+
+inline Deviation deviation(const Averaged& a, const std::vector<std::vector<double>>& reference, double floor=1e-3)
+{
+  Deviation res;
+  for (size_t k=0; k<a.mean.size(); ++k) for (size_t j=0; j<a.mean[k].size(); ++j) {
+    res.inErrors=std::max(res.inErrors,std::abs(a.mean[k][j]-reference[k][j])/(a.error[k][j]+floor));
+    res.error=std::max(res.error,a.error[k][j]);
+  }
+  return res;
+}
 
 
 /// x(t) of dx/dt = −Mx + b from x(0) = x0, from the eigenvalues and eigenvectors of M

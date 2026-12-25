@@ -63,9 +63,9 @@ using Superoperator = std::variant<TimeDependentSuperoperator<RANK>,TimeIndepend
 
 
 template <size_t RANK>
-void applySuperoperator(const Superoperator<RANK>& sup, double t, DensityOperatorConstView<RANK> rho, DensityOperatorView<RANK>& drhodt)
+void applySuperoperator(const Superoperator<RANK>& sup, double t, DensityOperatorConstView<RANK> rho, DensityOperatorView<RANK> drhodt)
 {
-  return std::visit(overload{
+  std::visit(overload{
     [&] (const TimeDependentSuperoperator<RANK>& s) {s(t,rho,drhodt);},
     [&] (const TimeIndependentSuperoperator<RANK>& s) {s(rho,drhodt);}
   },sup);
