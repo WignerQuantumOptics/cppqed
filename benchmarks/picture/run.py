@@ -59,7 +59,7 @@ PICTURES = ['Sch', 'UIP', 'IP']
 LADDER = [10 ** (-k / 2) for k in range(6, 21)]
 
 TARGET = 0.5        # seconds that a run for the timing has to take beyond the start of its process
-LONGEST = 2000.     # times the length of the run of the counts, at most
+LONGEST = 20000.    # times the length of the run of the counts, at most (a mode that has decayed takes few evaluations)
 
 runner = []         # taskset -c C, with --core
 environment = None  # with LD_PRELOAD, with --preload
