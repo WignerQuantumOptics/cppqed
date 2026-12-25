@@ -47,6 +47,7 @@ TimeIndependentJump<1> mode::aDagJump(double fact)
 }
 
 
+/// Adds `fact`·aρa† to `drhodt`: `fact` is the rate, the square of the factor that aJump takes (#28)
 TimeIndependentSuperoperator<1> mode::aSuperoperator(double fact)
 {
   return [=] (DensityOperatorConstView<1> rho, DensityOperatorView<1> drhodt) {
@@ -57,6 +58,7 @@ TimeIndependentSuperoperator<1> mode::aSuperoperator(double fact)
 }
 
 
+/// Adds `fact`·a†ρa to `drhodt`, with the rate as `fact` (#28)
 TimeIndependentSuperoperator<1> mode::aDagSuperoperator(double fact)
 {
   return [=] (DensityOperatorConstView<1> rho, DensityOperatorView<1> drhodt) {
@@ -74,7 +76,7 @@ Lindblad<1> mode::photonLoss(double kappa, double nTh)
     .label{"photon loss"},
     .jump{aJump(sqrt(fact))},
     .rate{ [=] (StateVectorConstView<1> psi) {return fact*photonnumber(psi);} },
-    .superoperator{aSuperoperator(sqrt(fact))}
+    .superoperator{aSuperoperator(fact)}
   };
 }
 
@@ -90,7 +92,7 @@ Lindblad<1> mode::photonGain(double kappa, double nTh)
       for (size_t n=0; n+1<psi.extents[0]; ++n) res+=(n+1)*sqrAbs(psi(n));
       return fact*res;
     }},
-    .superoperator{aDagSuperoperator(sqrt(fact))}
+    .superoperator{aDagSuperoperator(fact)}
   };
 }
 
