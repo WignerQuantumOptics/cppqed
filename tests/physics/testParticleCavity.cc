@@ -101,6 +101,150 @@ TEST_CASE("A particle in a cavity with n photons: a lattice of the depth U₀n, 
 }
 
 
+TEST_CASE("A particle in a driven bad cavity: the force of a lattice of the depth U₀|η/κ|², from the first part of the motion — #63", "[physics][particle][particlecavity][master]")
+{
+  // The same limit with a field that is driven and lost: for κ far above everything else the mode holds |η/κ|²
+  // photons whatever the atom does, and the atom is in a lattice of that depth. A whole oscillation in it would need a
+  // κ at which a run takes minutes, so the test looks at the beginning: once the field has built up, the momentum of
+  // an atom on the slope of a well grows at the rate of the force, F = U₀|η/κ|²⟨sin 2Kx⟩, which is fitted from the
+  // master equation, and from the same atom in the classical lattice. On resonance what the limit leaves out is of
+  // the order of (U₀/κ)².
+  const size_t cutoff=5;
+  const Spatial space{4};
+  const size_t dim=space.dimension();
+  const double omrec=.01, uNot=-8., photons=.25, x0=.6, sig=.3, T=.25;
+
+  const StateVector<1> packet{particle::wavePacket(space,x0,0.,sig)};
+  const double force=uNot*photons*std::exp(-2*sig*sig)*std::sin(2*x0); // of the Gaussian packet
+
+  // the slope of the least-squares line through the momentum at the times after `from`
+  const auto slope = [] (const std::vector<double>& times, const std::vector<std::vector<double>>& values, size_t column, double from) {
+    double n=0, st=0, sk=0, stt=0, stk=0;
+    for (size_t i=0; i<times.size(); ++i) if (times[i]>=from) {n+=1; st+=times[i]; sk+=values[i][column]; stt+=sqr(times[i]); stk+=times[i]*values[i][column];}
+    return (n*stk-st*sk)/(n*stt-st*st);
+  };
+
+  // in the classical lattice of that depth
+  const auto [dimC,haC,liC,evC,exC,descrC]=particle::make(space,omrec,uNot*photons,cosNKX(1),json::object{});
+  const Evolved alone{evolveClosed<1>(haC,evC,exC,StateVector<1>{copy(packet)},DeterministicRun{T,T/25})};
+  const double classical=slope(alone.times,alone.values,0,0.);
+  CAPTURE(force,classical);
+  CHECK(std::abs(classical/force-1.)<5e-3); // the packet hardly moves in this time
+
+  // in the cavity: the unitary part of the picture, as suits the master equation
+  const auto inCavity = [&] (double kappa) {
+    const auto [dimM,haM,liM,evM,exM,descrM]=mode::make(cutoff,0.,0.,kappa*std::sqrt(photons),kappa,0.,json::object{},Picture::unitaryInteraction);
+    const auto [dimP,haP,liP,evP,exP,descrP]=particle::make(space,omrec,0.,ModeFunction{},json::object{},Picture::unitaryInteraction);
+
+    const StateVector<2> psi{mode::fock(0,cutoff) % packet};
+
+    Broadcaster<2,0> bM{psi.extents};
+    Broadcaster<2,1> bP{psi.extents};
+    const auto ha{hana::make_tuple(bM(haM),bP(haP),particlecavity::dispersive(cutoff,dim,uNot,cosNKX(1),exM,exP))};
+    const auto li{bM(liM)};
+    const auto ev{hana::make_tuple(bM(evM),bP(evP))};
+    const auto ex{hana::make_tuple(bM(exM),bP(exP))};
+
+    const Integrated m{integrate<2>(ha,li,ev,ex,DensityOperator<2>{psi},DeterministicRun{T,T/25,1e-8,1e-12})};
+
+    // the field builds up as 1 − e^{−κt}, and the momentum with the square of that
+    double fromBuildUp=0;
+    for (size_t i=0; i<m.times.size(); ++i) {
+      const double t=m.times[i];
+      fromBuildUp=std::max(fromBuildUp,std::abs(m.values[i][4]-force*(t-2/kappa*(1-std::exp(-kappa*t))+.5/kappa*(1-std::exp(-2*kappa*t)))));
+    }
+    return std::tuple{slope(m.times,m.values,4,8/kappa),fromBuildUp/std::abs(force*T),m.values.back()[0]};
+  };
+
+  const auto [slope40,fromBuildUp40,photons40]=inCavity(40.);
+  const auto [slope80,fromBuildUp80,photons80]=inCavity(80.);
+  CAPTURE(slope40,slope80,fromBuildUp40,fromBuildUp80,photons40,photons80);
+
+  // the fitted force is that of the lattice, the better the worse the cavity: (U₀/κ)² is 0.04 and 0.01
+  CHECK(std::abs(slope40/force-1.)<4e-2);
+  CHECK(std::abs(slope80/force-1.)<1.5e-2);
+  CHECK(std::abs(slope80/force-1.)<.5*std::abs(slope40/force-1.));
+  CHECK(std::abs(slope80/classical-1.)<1.5e-2);
+  CHECK(fromBuildUp80<1e-2);
+  CHECK(std::abs(photons80-photons)<1e-2*photons);
+}
+
+
+TEST_CASE("A heavy atom that moves couples the two running waves of a ring cavity: the backscattered wave is Doppler-shifted — #63, #103", "[physics][particle][particlecavity]")
+{
+  // v2’s test XI with the atom in motion. The mode e^{iKx} is driven, and the atom scatters it into e^{−iKx} with the
+  // amplitude e^{−2iKx}, whose phase turns at twice the Doppler shift as the atom moves. The second mode is detuned by
+  // just that, so it is on resonance for the moving atom and two linewidths away for one at rest.
+  // The reference: the two linear equations of the amplitudes along each classical path x + 2ω_rec k t of the
+  // atom’s Wigner function, averaged over the paths. It leaves out the recoil: a photon scattered back and forth
+  // finds the first mode off by 4ω_rec, 0.045 of a linewidth here, which shows at 2% of the amplitudes.
+  const size_t cutoff=3;
+  const Spatial space{7};
+  const size_t dim=space.dimension();
+  const double omrec=1/88., k0=44., x0=-.4, sig=.25, velocity=2*omrec*k0, kappa=1., delta0=0., delta1=2*velocity, T=2*pi/velocity;
+  const dcomp eta0{.06,.03}, chi{.9,-.5};
+
+  // dα₀/dt = (iδ₀−κ)α₀ − iχ e^{−2ix(t)} α₁ + η₀,  dα₁/dt = (iδ₁−κ)α₁ − iχ* e^{2ix(t)} α₀
+  const auto reference = [&] (const std::vector<double>& times, double speedOfPaths) {
+    std::vector<std::array<dcomp,2>> res(times.size(),{0.,0.});
+    double sum=0;
+    for (int i=-5; i<=5; ++i) for (int j=-5; j<=5; ++j) { // ±3.5 standard deviations each, in steps of 0.7
+      const double x=x0+.7*i*sig, k=k0+.7*j/(2*sig), weight=std::exp(-.49*(i*i+j*j)/2.);
+      const auto derivative = [&] (double t, std::array<dcomp,2> a) {
+        const dcomp g{std::exp(dcomp{0.,-2*(x+speedOfPaths*2*omrec*k*t)})};
+        return std::array<dcomp,2>{dcomp{-kappa,delta0}*a[0]-1i*chi*g*a[1]+eta0,dcomp{-kappa,delta1}*a[1]-1i*std::conj(chi*g)*a[0]};
+      };
+      const auto plus = [] (std::array<dcomp,2> a, double h, std::array<dcomp,2> b) {return std::array<dcomp,2>{a[0]+h*b[0],a[1]+h*b[1]};};
+      std::array<dcomp,2> a{0.,0.};
+      for (size_t n=1; n<times.size(); ++n) {
+        const size_t steps=100;
+        const double h=(times[n]-times[n-1])/steps;
+        for (size_t s=0; s<steps; ++s) {
+          const double t=times[n-1]+s*h;
+          const auto k1{derivative(t,a)}, k2{derivative(t+h/2,plus(a,h/2,k1))}, k3{derivative(t+h/2,plus(a,h/2,k2))}, k4{derivative(t+h,plus(a,h,k3))};
+          for (size_t c=0; c<2; ++c) a[c]+=(h/6)*(k1[c]+2.*k2[c]+2.*k3[c]+k4[c]);
+        }
+        for (size_t c=0; c<2; ++c) res[n][c]+=weight*a[c];
+      }
+      sum+=weight;
+    }
+    for (auto& a : res) for (dcomp& v : a) v/=sum;
+    return res;
+  };
+
+  const auto [dim0,ha0,li0,ev0,ex0,descr0]=mode::make(cutoff,delta0,0.,eta0,kappa,0.,json::object{});
+  const auto [dim1,ha1,li1,ev1,ex1,descr1]=mode::make(cutoff,delta1,0.,0.,kappa,0.,json::object{});
+  const auto [dimP,haP,liP,evP,exP,descrP]=particle::make(space,omrec,0.,ModeFunction{},json::object{});
+
+  StateVector<3> psi{mode::fock(0,cutoff) % mode::fock(0,cutoff) % particle::wavePacket(space,x0,k0,sig)};
+
+  Broadcaster<3,0> b0{psi.extents};
+  Broadcaster<3,1> b1{psi.extents};
+  Broadcaster<3,2> bP{psi.extents};
+
+  const auto ha{hana::make_tuple(b0(ha0),b1(ha1),bP(haP),particlecavity::twoModes(cutoff,cutoff,dim,chi,conj(expINKX(1))*expINKX(-1),ex0,ex1,exP))};
+  auto li{b0(li0)}; append(li,b1(li1));
+  const auto ev{hana::make_tuple(b0(ev0),b1(ev1))};
+  const auto ex{hana::make_tuple(b0(ex0),b1(ex1),bP(exP))};
+
+  const Sampled s{sample<3>(ha,li,ev,ex,std::move(psi),Run{T,T/16,1e-8,1e-12})};
+
+  const auto moving{reference(s.times,1.)}, atRest{reference(s.times,0.)};
+  double deviation=0, deviationAtRest=0, scale=0, backscattered=0;
+  for (size_t n=0; n<s.times.size(); ++n) {
+    const dcomp a0{s.values[n][2],s.values[n][3]}, a1{s.values[n][6],s.values[n][7]};
+    deviation=std::max({deviation,std::abs(a0-moving[n][0]),std::abs(a1-moving[n][1])});
+    deviationAtRest=std::max({deviationAtRest,std::abs(a0-atRest[n][0]),std::abs(a1-atRest[n][1])});
+    scale=std::max({scale,std::abs(a0),std::abs(a1)});
+    backscattered=std::max(backscattered,std::abs(a1));
+  }
+  CAPTURE(deviation,deviationAtRest,scale,backscattered);
+  CHECK(deviation<3e-2*scale);
+  CHECK(deviationAtRest>20*deviation);
+  CHECK(backscattered>.3*scale); // the second mode is fed
+}
+
+
 TEST_CASE("The field of a lossy cavity follows a heavy atom that moves along a mode function, whose sign of the wavenumber shows — #63, #103", "[physics][particle][particlecavity][picture]")
 {
   // The other side. The atom scatters a pump into the mode with the amplitude g(x) where it is, and ⟨a⟩ obeys

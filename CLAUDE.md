@@ -58,8 +58,9 @@ CPPQEDelements/
                   ParticleCavity.h (a moving particle and one or two modes)
 examples/         jc_qjmc.cc, the reference executable; jc_master.cc, the same system under the master
                   equation; mode_qjmc.cc, a single mode, the simplest one; lambda_qjmc.cc, a three-level atom
-                  in a cavity; particle_cavity_qjmc.cc, a particle moving along a cavity (CMake builds every
-                  *.cc here; a new one needs CMake to be run again)
+                  in a cavity; particle_cavity_qjmc.cc, a particle moving along a cavity; ca40_cavity_qjmc.cc
+                  with Ca40InCavity.h, the ion in a trap and a cavity of v2's script (CMake builds every *.cc
+                  here; a new one needs CMake to be run again)
 tests/            unit/ and physics/ (Catch2, one binary), regression/ (CTest, Python 3)
 benchmarks/       picture/: what the interaction picture brings end to end (#91): driver, raw results, tables;
                   bundle.sh and session.sh carry a timing session to a machine without the repository (the
@@ -118,7 +119,8 @@ cmake --build build --target <executable>
     `H_eff = H_phys − (i/2) Σ J†J`.
   - The anti-Hermitian part has to be the *full* ½ΣJ†J of the truncated jumps: the integrating QJMC relies
     on `d‖ψ‖²/dt = −Σ‖Jψ‖²`, and each rate has to be `‖Jψ‖²` (#32). Mode adds `κ n_th (aa† − a†a)` to
-    `z·n`, which is `κ n_th` on every level but the last; Qbit adds γ₊ on both levels.
+    `z·n`, which is `κ n_th` on every level but the last; Qbit adds γ₊ and γ_φ on both levels, MultiLevel
+    the γ of every phase flip on all levels.
     `tests/unit/testDissipation.cc` checks this for a subsystem's `make`: add new subsystems to it.
   - Three time-dependence levels: `H(psi,dpsidt)`, `H(t−t0,psi,dpsidt)` (interaction
     picture), and `H(t,psi,dpsidt,t0)`. t0 is the instant at which the interaction picture coincided with
@@ -202,13 +204,18 @@ cmake --build build --target <executable>
   levels that are driven, that decay, and that couple to a mode. Don't turn the lists into types (v2's
   `Pump<i,j>`), nor N into a run-time value.
   - `(i,j)` stands for σ_ij = |i⟩⟨j|, which takes level j to level i. A drive is `H = i(ησ† − η*σ)` (Qbit's and
-    Mode's convention), a decay the jump `√(2γ)σ` from j to i (with i = j a dephasing), a coupling to a mode
+    Mode's convention), a decay the jump `√(2γ)σ` from j to i, a coupling to a mode
     `H = i(g*σa† − gσ†a)` (`jaynescummings::hamiltonian(levels, cutoff, couplings, exLevels, exMode)`). With
     two levels all of this is Qbit and its Jaynes–Cummings coupling, which is tested: keep the two in step.
+  - **Dephasing is a phase flip, as in v2:** the jump `√(2γ)(1 − 2|i⟩⟨i|)` for level i (`--gamma_parallel`, a
+    rate for each level; Qbit's `--gamma_phi` is that of level 1). It leaves the populations alone on every
+    trajectory, its rate 2γ‖ψ‖² doesn't depend on the state, and ½J†J = γ on all levels. Don't replace it
+    by the jump `∝ |i⟩⟨i|`: the master equation is the same at four times the rate, but a trajectory then
+    collapses onto the level. A decay `(i,i,γ)` is refused for that reason.
   - A pair that is not in a list costs nothing: one Lindblad for each decay, a coupling applied between the
     two rows of its pair. The system's own Hamiltonian is a `MultiDiagonal<1>` that goes through `inPicture`.
   - What the compiler checked in v2 is checked when the system is made: a level that doesn't exist, a drive
-    or a coupling on one level, a negative rate, each throw.
+    a decay or a coupling on one level, a negative rate, each throw.
   - As a parameter a list is `(i,j,value),(i,j,value)…` or `none`, and a value for each level `v0,v1,…`. Such
     a parameter is read whole or not at all: its `operator>>` has to leave the stream at its end, or the
     option parser reads a second value from the rest and refuses both.
@@ -345,8 +352,7 @@ current when a phase or a decision closes.
 
 1. ~~Interaction-picture propagators through Mode, Qbit~~ (done 2026-12-25), and the particle (2026-12-26).
 2. ~~Motional degree of freedom (v2 `Particle`/`ParticleCavity`).~~ Done 2026-12-26 (#63); the design
-   principles above have what it settled. Not ported: a wave packet defined in momentum space, tunnelling and
-   the ring cavity with a moving atom among v2's tests (#103).
+   principles above have what it settled. Not ported: a wave packet defined in momentum space.
 3. Restore autostop (`hana::for_each` over the TDP, or flatten it to
    `valarray<double>`).
 4. ~~Re-verify the master equation.~~ Done 2026-12-25 (the Bloch test is in `testMaster.cc`).
@@ -409,8 +415,8 @@ Later or under discussion, so **don't start these unasked**:
   digits of `--streamSwitch` (#46), and that every jump is logged underway (#41). A refused run is expected
   to exit with code 1 (#102). `pictures.py` runs an executable in the pictures, also mixed among the
   subsystems, and compares what is streamed and the jumps with the Schrödinger picture, to 1e-7; it runs
-  for `jc_qjmc` and `jc_master`, and with `--system` for another system of two subsystems: `lambda_qjmc` and
-  `particle_cavity_qjmc` (their `--normTol` set tight: the instant of a jump is searched for to that tolerance, which is otherwise
+  for `jc_qjmc` and `jc_master`, and with `--system` for another system of any number of subsystems:
+  `lambda_qjmc`, `particle_cavity_qjmc` and `ca40_cavity_qjmc` (their `--normTol` set tight: the instant of a jump is searched for to that tolerance, which is otherwise
   what limits the agreement of the pictures). `mode_qjmc_subnormals` (a CTest of its own, without Python) checks that the
   intro of a run says that subnormal numbers are flushed (#105).
 - Findings ledger: new findings get a GitHub issue; cite `#N` in the test name and the
@@ -452,6 +458,9 @@ Later or under discussion, so **don't start these unasked**:
     ensemble, the analytic steady state); and the logged defects of ρ (rounding, or the engine's tolerance
     with a non-unitary propagator). The right-hand side in the interaction picture is checked against
     U⁻¹[L(ρ) − Fρ − ρF†]U⁻† (#30). A new subsystem's superoperators go into the first of these.
+    Dephasing as a phase flip, for Qbit and MultiLevel: under Master the coherence between two levels decays
+    at 4(γ_i + γ_j) and the populations stay; on a trajectory the populations and the size of every coherence
+    stay through the jumps, to rounding; the average of trajectories has Master's polarization.
   - An ensemble of a mode that only decays, in the interaction picture, where nothing is left to the ODE and
     a step runs far past the next jump: the test of the forward-only search for the jump.
   - The Schrödinger equation: Rabi oscillations of closed systems, with the norm conserved.
@@ -464,8 +473,8 @@ Later or under discussion, so **don't start these unasked**:
       system. The time of such a test goes with 1/ε, so ε is 4e-3.
     - The dark state η₁|0⟩ − η₀|1⟩: a trajectory started in it never jumps; Master arrives at it, as a pure
       state, from level 0.
-    - A Λ atom in a driven, lossy cavity near resonance, with every decay and a dephasing: an ensemble, and
-      Master in every picture, against the dense reference.
+    - A Λ atom in a driven, lossy cavity near resonance, with every decay and two levels that dephase: an
+      ensemble, and Master in every picture, against the dense reference.
     - In `testComposites.cc`: four levels alone as matrices, with two levels Qbit, three levels coupled to
       two modes through lists (the layout of an ion with its motion and a cavity), and a list of one pair
       against `hamiltonian<0,1>`. `Physics.h` has `ketBra`, `levelsHamiltonian` and `levelsJumps` for these.
@@ -490,8 +499,20 @@ Later or under discussion, so **don't start these unasked**:
     - In `testComposites.cc`: the particle alone, a mode and a particle, and two modes and a particle with
       the term of rank 3, as matrices. `Physics.h` has `momentum`, `position`, `multiplicationOperator` and
       `closedEvolution` for these.
-  - Still to come of v2's tests of the particle (#103): tunnelling between the wells of a lattice, and the
-    ring cavity with a moving atom.
+    - the driven bad cavity, from the first part of the motion (András, 2026-12-26): a whole oscillation in
+      the cavity's lattice would need a κ at which the run takes minutes, so the test fits the rate at which
+      the momentum of an atom on the slope of a well grows once the field has built up, from Master and from
+      the same atom in the classical lattice of the depth U₀|η/κ|², and compares the two with the force. On
+      resonance what the limit leaves out is of the order of (U₀/κ)². **A limit whose full dynamics is too
+      long to run can be tested by fitting its beginning.**
+    - a heavy atom that moves couples the two running waves of a ring cavity: the reference averages the two
+      linear equations of the amplitudes over the classical paths; with the atom at rest it is far off, the
+      second mode being on resonance only with the Doppler shift.
+  - In `testParticleMotion.cc` also tunnelling between the two wells that V sin²(Kx) has on the ring, at the
+    splitting of the two lowest states of the dense Hamiltonian: ⟨x²⟩ goes as sin²(Δt/2).
+  - `examples/Ca40InCavity.h`, the ion of v2's script, is compared in `testComposites.cc` with the script's
+    formulas typed in once more in v2's conventions (a drive has the other sign there), at small cutoffs, in
+    every picture. An example whose system is worth a test has it in a header beside its executable.
 
 Operators are truncated, so compare against the truncated dense result, never against
 textbook commutators.

@@ -638,9 +638,11 @@ diagonalH(z)      // dpsidt(1) -= z*psi(1)
 offDiagonalH(eta) // off-diagonal drive: H = i(η σ+ − η* σ-)
 fullH(z, eta, gamma_p) // composition by lambda capture, plus the part of the decay proportional to the identity
 ```
-Here $\tfrac12\sum_k J_k^\dagger J_k = \gamma_-|1\rangle\langle1| + \gamma_+|0\rangle\langle0|$: `diagonalH` holds $z = \gamma_- - \gamma_+ - i\delta$ on level 1, and `gamma_p` adds $\gamma_+$ on both levels.
+Here $\tfrac12\sum_k J_k^\dagger J_k = \gamma_-|1\rangle\langle1| + \gamma_+|0\rangle\langle0|$: `diagonalH` holds $z = \gamma_- - \gamma_+ - i\delta$ on level 1, and `gamma_p` adds $\gamma_+$ on both levels. The dephasing adds its $\gamma_\varphi$ on both levels as well.
 
-Lindblads: `loss(gamma_m)`, `gain(gamma_p)`, dephasing (commented out).
+Lindblads: `loss(gamma_m)`, `gain(gamma_p)`, and `dephasing(gamma_phi)` (`--gamma_phi`).
+
+**Dephasing is a phase flip,** as in v2: the jump operator $\sqrt{2\gamma_\varphi}\,(|0\rangle\langle0|-|1\rangle\langle1|)$. It leaves the populations as they are, on each trajectory, and takes the polarization to zero at the rate $4\gamma_\varphi$. Its rate, $2\gamma_\varphi\|\psi\|^2$, doesn't depend on the state, and $\tfrac12J^\dagger J=\gamma_\varphi$ on both levels, which the Hamiltonian has. (A jump $\propto|1\rangle\langle1|$ would give the same master equation, but a trajectory that a jump takes to the upper level for good: a measurement of the level, not a dephasing.)
 
 `expectationValues`: population of the lower state and polarization $\langle\sigma\rangle = \rho_{10}$, with $\sigma = |0\rangle\langle1|$ the lowering operator. This is the counterpart of the $\langle a\rangle$ that Mode streams as its “ladder operator”, so in a Jaynes–Cummings system the two phases follow the same convention.
 
@@ -663,14 +665,15 @@ which is what the subsystem implements. For a Λ atom with its two transitions d
 | | |
 |---|---|
 | a drive $(i,j,\eta)$ | $H = i(\eta\,\sigma_{ij}^\dagger - \eta^*\sigma_{ij})$, as the drives of Qbit and Mode |
-| a decay $(i,j,\gamma)$ | the jump operator $\sqrt{2\gamma}\,\sigma_{ij}$, from level $j$ to level $i$; with $i=j$ a dephasing of the level |
+| a decay $(i,j,\gamma)$ | the jump operator $\sqrt{2\gamma}\,\sigma_{ij}$, from level $j$ to level $i$ |
+| the dephasing of level $i$, $\gamma$ | a phase flip, as in v2: the jump operator $\sqrt{2\gamma}\,(1-2|i\rangle\langle i|)$. It leaves the populations alone and takes the coherence between level $i$ and every other level to zero at the rate $4\gamma$ |
 | a coupling $(i,j,g)$ to a mode (§6.5) | $H = i(g^*\sigma_{ij}a^\dagger - g\,\sigma_{ij}^\dagger a)$ |
 
-For a qubit these are the drive $(0,1,\eta)$, the loss $(0,1,\gamma_-)$ and the gain $(1,0,\gamma_+)$.
+For a qubit these are the drive $(0,1,\eta)$, the loss $(0,1,\gamma_-)$, the gain $(1,0,\gamma_+)$, and its dephasing as the phase flip of level 1.
 
 **What is fixed at compile time, and what at run time.**
 - *The number of levels is in the type:* `multilevel::make<N>`, `multilevel::Pars<N>`, `multilevel::expectationValues<N>`. It is what the level scheme is, and it has to be known to the compiler already: the subsystem streams one population for each level (`population0`, `population1`, …), and what is streamed is a tuple of labelled values, whose size is part of its type. It is also the dimension of an axis that can get a compile-time extent (§10): `Qbit` with its 2 and `MultiLevel` with its `N` are the subsystems that this is for.
-- *Which transitions are driven, decay, or couple to a mode, is given at run time,* as lists (`multilevel::Transitions<T>`, a vector of `{i, j, value}`). v2 had them as compile-time lists of types (`Pump<i,j>`, `Decay<i,j>`), so that a pair of levels without a term cost nothing. It still costs nothing: there is one `Lindblad` for each decay in the list, a coupling is applied between the two rows of the state that belong to its pair, and in the atom’s own Hamiltonian, a `MultiDiagonal<1>`, a drive is one element of a diagonal. What the compiler no longer checks is checked by `make`, which throws for a transition that names a level the system doesn’t have, for a drive or a coupling on a single level, and for a negative rate.
+- *Which transitions are driven, decay, or couple to a mode, is given at run time,* as lists (`multilevel::Transitions<T>`, a vector of `{i, j, value}`). v2 had them as compile-time lists of types (`Pump<i,j>`, `Decay<i,j>`), so that a pair of levels without a term cost nothing. It still costs nothing: there is one `Lindblad` for each decay in the list, a coupling is applied between the two rows of the state that belong to its pair, and in the atom’s own Hamiltonian, a `MultiDiagonal<1>`, a drive is one element of a diagonal. What the compiler no longer checks is checked by `make`, which throws for a transition that names a level the system doesn’t have, for a drive, a decay or a coupling on a single level, and for a negative rate.
 
 **Parameters** (`multilevel::Pars<N>`, with the suffix of the subsystem as for the others):
 
@@ -679,12 +682,13 @@ For a qubit these are the drive $(0,1,\eta)$, the loss $(0,1,\gamma_-)$ and the 
 | `--deltas` | the detuning of each level, `d0,d1,…`: exactly $N$ numbers |
 | `--etas` | the drives, `(i,j,eta),(i,j,eta)…` |
 | `--gammas` | the decays, `(i,j,gamma),…` |
+| `--gamma_parallel` | the dephasing of each level, `g0,g1,…` (v2's name for it) |
 | `--init` | the initial amplitude of each level, `c0,c1,…`, which the trajectory normalizes; the default is level 0 |
 | `--picture` | `IP`, `UIP` or `Sch` (§4.5.2) |
 
 A complex value is written as elsewhere, `(re,im)` or a real number: `--etas "(0,2,(6,5)),(1,2,-3)"`. A list without elements is `none`, which is the default. A value that cannot be read as a whole stops the run. In the description of the system that every output file starts with, a transition is `[i,j,value]`.
 
-**Hamiltonian and picture.** `hamiltonian(deltas, drives, decays)` is $H/i$ as a `MultiDiagonal<1>`, with $-z_k$ on its main diagonal, $z_k = -i\delta_k + \sum\gamma$ over the decays that leave level $k$. This is the full $\tfrac12\sum J^\dagger J$ of the jumps, which the quantum-jump algorithm relies on (§4.4.3). `make` passes it through `inPicture` (§4.5.3) and has no picture code of its own: in the interaction picture the propagator takes the detuning and the decay of each level, and since the spectrum of the levels has no regularity, each drive gets a frequency of its own, the difference of its two levels.
+**Hamiltonian and picture.** `hamiltonian(deltas, drives, decays, dephasing)` is $H/i$ as a `MultiDiagonal<1>`, with $-z_k$ on its main diagonal, $z_k = -i\delta_k + \sum\gamma$ over the decays that leave level $k$, plus the $\gamma$ of every phase flip (whose $J^\dagger J$ is $2\gamma$ on all levels). This is the full $\tfrac12\sum J^\dagger J$ of the jumps, which the quantum-jump algorithm relies on (§4.4.3). `make` passes it through `inPicture` (§4.5.3) and has no picture code of its own: in the interaction picture the propagator takes the detuning and the decay of each level, and since the spectrum of the levels has no regularity, each drive gets a frequency of its own, the difference of its two levels.
 
 `multilevel::sigma(levels, i, j)` is $\sigma_{ij}$ as an operator, `multilevel::level(k, levels)` and `multilevel::init(amplitudes)` are states.
 
@@ -954,11 +958,14 @@ A clean, comprehensive test suite is a prerequisite for both confident developme
     - Raman transitions, which v2 had as scripts only: with two drives far from resonance the two ground states are a two-level system with the coupling $\eta_0^*\eta_1/\delta$ and the Rabi frequency $(|\eta_0|^2+|\eta_1|^2)/|\delta|$, to an accuracy that is the population of the excited state and halves when the detuning doubles; and it is `Qbit` with those parameters. With a drive and a mode, $|0,n\rangle$ and $|1,n+1\rangle$ exchange their populations fully at the frequency $2|\eta g|\sqrt{n+1}/|\delta|$.
     - The dark state $\eta_1|0\rangle-\eta_0|1\rangle$: a trajectory started in it never jumps, and the master equation arrives at it from level 0, as a pure state.
     - A Λ atom in a driven, lossy cavity, near resonance and with every decay: an ensemble of trajectories to 5 standard errors, and Master to 1e-7, against the dense reference.
+    - Dephasing as a phase flip, for `Qbit` and `MultiLevel` (`testMaster.cc`): under the master equation the coherence between two levels decays at $4(\gamma_i+\gamma_j)$ and the populations stay; on a single trajectory the populations and the size of every coherence stay through the jumps, to rounding.
+    - The ⁴⁰Ca⁺ ion of `examples/Ca40InCavity.h` against the formulas of v2's script, as matrices in every picture (`testComposites.cc`).
     - As matrices (`testComposites.cc`): four levels alone, and three levels coupled to two modes through lists, the layout of an ion with its motion and a cavity.
 
     The motional degree of freedom and its couplings to a cavity ([#63](https://github.com/WignerQuantumOptics/cppqed/issues/63)):
     - On its own (`testParticleMotion.cc`): the operator of a mode function and the Hamiltonian against the definition (the element of $f(x)$ between two momenta is a Fourier coefficient of $f$, taken by quadrature); the streamed moments against $\text{Tr}(\rho\,\cdot)$ with dense operators; a free wave packet against $\langle x\rangle = x_0+2\omega_\text{rec}k_0t$ and the spreading of its width, to 1e-7; a wave packet in a lattice against the evolution with the dense Hamiltonian, and against the harmonic oscillation of the well at $2\sqrt{|V|\omega_\text{rec}}$, whose frequency the anharmonicity lowers by $\sigma^2+x_1^2/4$ to first order.
     - With a cavity (`testParticleCavity.cc`), the two sides of $U_0a^\dagger a|f(x)|^2$. With $n$ photons the particle does what it does in a classical lattice of the depth $U_0n$, to 1e-6. A heavy atom moves along a mode function and the field of a lossy cavity follows: as a source, with $\sin Kx$, $\sin 2Kx$, $\cos Kx$ and the two running waves, which respond differently because the Doppler shift has the sign of the wavenumber; and as a shift of a driven mode. An atom at rest couples two modes, whose amplitudes obey two linear equations at each place the atom may be.
+    - The same limit with a driven bad cavity, from the first part of the motion: once the field has built up, the momentum of an atom on the slope of a well grows at the rate of the force of a lattice of the depth $U_0|\eta/\kappa|^2$, which is fitted from the master equation and from the same atom in the classical lattice. A heavy atom that moves couples the two running waves of a ring cavity, the backscattered one Doppler-shifted. And without a cavity (`testParticleMotion.cc`): tunnelling between the two wells of the ring at the splitting of the lowest band.
     - A particle in a driven, lossy cavity with every term, on a grid of 8 momenta: an ensemble of trajectories to 5 standard errors, and Master to 1e-7, against the dense reference.
     - As matrices (`testComposites.cc`): the particle alone, a mode and a particle with the dispersive coupling and a scattering term of two different wavenumbers, and two modes with a particle and the term of rank 3 between them.
 
@@ -1006,7 +1013,7 @@ The full v2 architecture ports naturally to v3 for the higher layers. Beyond wha
 
 - **`run/`** and **`continue/`**: verify the trajectory driver, checkpointing, and continuation
 - **`expected/`** (full): trajectory output files compared via `numpy.allclose`; binary state files compared via a HDF5 reader once serialization is modernized
-- **`physics/`**: Mode, Qbit, Jaynes–Cummings, the multilevel system and the particle with its couplings to a cavity are covered (§7.6.1). Of what v2 tested ([#103](https://github.com/WignerQuantumOptics/cppqed/issues/103)), still to come for the particle: tunnelling between the wells of a lattice, and the ring cavity with a moving atom
+- **`physics/`**: Mode, Qbit, Jaynes–Cummings, the multilevel system and the particle with its couplings to a cavity are covered (§7.6.1). Of what v2 tested ([#103](https://github.com/WignerQuantumOptics/cppqed/issues/103)), nothing is left for the particle
 
 Benchmarks (for Paper 2): scaling of walltime with Hilbert space dimension, comparison against QuTiP for equivalent systems — run separately from the correctness suite, not part of CTest.
 
@@ -1170,6 +1177,7 @@ The main framework paper, citing Paper 1 for the `MultiDiagonal` component.
 | `mode_qjmc.cc` | A single mode as a quantum-jump trajectory: the simplest executable |
 | `lambda_qjmc.cc` | A three-level atom in a cavity: the multilevel system, with its driven, decaying and coupled transitions as lists on the command line |
 | `particle_cavity_qjmc.cc` | A particle that moves along the axis of a driven, lossy cavity |
+| `ca40_cavity_qjmc.cc`, `Ca40InCavity.h` | A ⁴⁰Ca⁺ ion in a trap and a cavity, v2's script `Ca40InCavityWithPhonons`: eight levels, the phonons of the motion, and a cavity mode. The system is in the header, which a test compares with the script's formulas |
 
 ---
 

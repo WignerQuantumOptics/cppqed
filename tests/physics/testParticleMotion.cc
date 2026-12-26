@@ -187,3 +187,47 @@ TEST_CASE("Particle in a lattice: the wave packet of a well’s ground state, di
   CHECK(shallowCorrected<.1*shallow);
   CHECK(deepCorrected<.1*deep);
 }
+
+
+TEST_CASE("Particle in a lattice: tunnelling between the two wells of the ring, at the splitting of the lowest band — #63, #103", "[physics][particle][picture]")
+{
+  // V sin²(Kx) with V > 0 has its minima at x = 0 and at x = ±π, which are one point of the ring: two wells. The
+  // ground state of a well is, nearly, the sum or the difference of the two lowest states of the lattice, which
+  // tunnelling splits by Δ: the particle is in the other well after the time π/Δ, and back after 2π/Δ (v2’s test
+  // XII, which compared with a stored Wannier calculation; here Δ is from the dense Hamiltonian).
+  const Spatial space{4};
+  const size_t dim=space.dimension();
+  const double omrec=1., vClass=10.;
+
+  const CMatrix K{momentum(dim)}, H{omrec*K*K+vClass*multiplicationOperator(dim,[] (double x) {return dcomp{sqr(std::sin(x))};})};
+  const Eigen::SelfAdjointEigenSolver<CMatrix> eigen{H};
+  const double splitting=eigen.eigenvalues()(1)-eigen.eigenvalues()(0), gap=eigen.eigenvalues()(2)-eigen.eigenvalues()(1);
+  CAPTURE(splitting,gap);
+  CHECK(gap>30*splitting); // the lowest band is far below the next one
+
+  const StateVector<1> psi{particle::wavePacket(space,0.,0.,particle::groundStateWidth(omrec,vClass))};
+  const double halfPeriod=pi/splitting;
+
+  for (Picture picture : {Picture::schrödinger,Picture::interaction}) {
+    const auto [d,ha,li,ev,ex,descr]=particle::make(space,omrec,vClass,sinNKX(1),json::object{},picture);
+    const Evolved e{evolveClosed<1>(ha,ev,ex,StateVector<1>{copy(psi)},DeterministicRun{2*halfPeriod,halfPeriod/10})}; // there and back
+    REQUIRE(e.times.size()==21);
+
+    // against the evolution with the dense Hamiltonian
+    const auto states{closedEvolution(H,amplitudes(psi),e.times)};
+    double deviationFromDense=0;
+    for (size_t k=0; k<e.times.size(); ++k) deviationFromDense=std::max(deviationFromDense,deviation(e.values[k],particleValues(states[k]*states[k].adjoint())));
+
+    // ⟨x²⟩ is the square of the width in the well at 0, and nearly π² in the other one: its excess goes as the
+    // probability of the other well, sin²(Δt/2). The state is not exactly of the lowest band, hence the tolerance
+    const double there=e.values[10][3]-e.values[0][3];
+    double deviationFromTunnelling=0;
+    for (size_t k=0; k<e.times.size(); ++k)
+      deviationFromTunnelling=std::max(deviationFromTunnelling,std::abs((e.values[k][3]-e.values[0][3])/there-sqr(std::sin(splitting*e.times[k]/2))));
+
+    CAPTURE(pictureName(picture),deviationFromDense,deviationFromTunnelling,there);
+    CHECK(deviationFromDense<1e-6);
+    CHECK(there>6.); // it does get there: π² less the width of the well
+    CHECK(deviationFromTunnelling<.05);
+  }
+}

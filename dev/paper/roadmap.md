@@ -231,7 +231,8 @@ with the kinetic energy in its exact propagator: the first quadratic spectrum in
   evolution and against the frequency of the well; a cavity with n photons as a lattice of the depth U₀n; a
   heavy atom that the field of a lossy cavity follows, with sin Kx, sin 2Kx, cos Kx and the two running waves;
   an atom at rest coupling two modes; an ensemble and Master against the dense master equation.
-- Left of v2's tests (#103): tunnelling, and the ring cavity with a moving atom. **For the paper:** the
+- All of v2's tests of the particle are in (#103), tunnelling and the ring cavity with a moving atom too, and
+  the driven bad cavity through a fit of the first part of the motion. **For the paper:** the
   benchmark of the interaction picture can now get its case with a quadratic spectrum (#91's note, #80).
 
 ✔ A particle-in-cavity executable is in `examples/` (`particle_cavity_qjmc.cc`), with its tests. Holds.
@@ -246,7 +247,10 @@ with the kinetic energy in its exact propagator: the first quadratic spectrum in
 3. The three example applications of D3, with the scripts for their figures (#99). The ion, which the main
    text presents, has its multilevel system since 2026-12-26 (#101): the number of levels in the type, and
    the driven, decaying and mode-coupled transitions as lists given at run time. `examples/lambda_qjmc.cc`, a
-   three-level atom in a cavity, is the first executable with it.
+   three-level atom in a cavity, is the first executable with it, and `examples/ca40_cavity_qjmc.cc` is the
+   ion itself, ported from v2's script (2026-12-26): eight levels, the phonons of the motion, and a cavity
+   mode. A test compares its system with the script's formulas. What the paper shows with it, and with what
+   parameters, is to decide.
 
 ✔ Every number and figure of the manuscript is generated from results in the repository.
 

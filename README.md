@@ -79,6 +79,7 @@ examples/
   mode_qjmc.cc                  A single mode
   lambda_qjmc.cc                A three-level atom in a cavity
   particle_cavity_qjmc.cc       A particle moving along the axis of a cavity
+  ca40_cavity_qjmc.cc           A ⁴⁰Ca⁺ ion in a trap and a cavity: eight levels, phonons, and a cavity mode
 
 tests/                          Unit tests and physics tests (Catch2), regression tests of jc_qjmc
 ```
@@ -211,7 +212,7 @@ Two papers are in preparation for *SciPost Physics Codebases*:
 
 ## Status
 
-C++QED v3 is under active development. The Jaynes-Cummings example runs as a quantum-jump trajectory (`jc_qjmc`) and under the master equation (`jc_master`). CI checks the trajectory against a stored reference, and both against analytic results and against each other. Both run in the interaction picture or in the Schrödinger picture, with the same results. A multilevel atom, whose driven, decaying and cavity-coupled transitions are given on the command line, runs with a cavity (`lambda_qjmc`), and is checked against Raman transitions, the dark state and the master equation. A particle moving along a cavity runs as well (`particle_cavity_qjmc`): the motional degree of freedom in momentum space, whose kinetic energy the exact propagator takes, checked against free propagation, oscillation in a lattice, and the limits of a heavy atom and of a fixed photon number. Not working yet: ensembles within one process, and autostopping. v2's stepwise QJMC algorithm is not ported. Open items are tracked in the [issue tracker](https://github.com/WignerQuantumOptics/cppqed/issues) and described in the [Developer Guide](https://wignerquantumoptics.github.io/cppqed/) (§7).
+C++QED v3 is under active development. The Jaynes-Cummings example runs as a quantum-jump trajectory (`jc_qjmc`) and under the master equation (`jc_master`). CI checks the trajectory against a stored reference, and both against analytic results and against each other. Both run in the interaction picture or in the Schrödinger picture, with the same results. A multilevel atom, whose driven, decaying and cavity-coupled transitions are given on the command line, runs with a cavity (`lambda_qjmc`), and is checked against Raman transitions, the dark state and the master equation; `ca40_cavity_qjmc` is a ⁴⁰Ca⁺ ion with the phonons of its motion in a trap and a cavity mode. A particle moving along a cavity runs as well (`particle_cavity_qjmc`): the motional degree of freedom in momentum space, whose kinetic energy the exact propagator takes, checked against free propagation, oscillation in a lattice, and the limits of a heavy atom and of a fixed photon number. Not working yet: ensembles within one process, and autostopping. v2's stepwise QJMC algorithm is not ported. Open items are tracked in the [issue tracker](https://github.com/WignerQuantumOptics/cppqed/issues) and described in the [Developer Guide](https://wignerquantumoptics.github.io/cppqed/) (§7).
 
 ---
 

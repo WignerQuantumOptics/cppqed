@@ -39,15 +39,24 @@ inline Picture parsePicture(const std::string& name)
 }
 
 
-/// A term of a Hamiltonian in the interaction picture: coefficients α and frequencies f, applied as α e^{fτ}
+/// A multidiagonal operator as a term of a Hamiltonian in the interaction picture: two multidiagonals of the same
+/// diagonals, the coefficients α and the frequencies f, applied as α e^{fτ}
 /**
- * With a free evolution U(τ) = diag(e^{−λ_k τ}), a term A of the Schrödinger picture becomes U(−τ) A U(τ) in the
- * interaction picture, whose element between the levels m and n is A_mn e^{(λ_m−λ_n)τ}: the term keeps its diagonals,
- * and each element gets a factor that depends on the two levels it connects. Here τ = t − t0 is the time since the
- * instant at which the two pictures coincided, which the trajectories reset after every step.
+ * This is the multidiagonal operator of cppqed-multidiagonal with what it needs to be a term in an interaction
+ * picture. That library’s operators carry no frequencies; the physics layer keeps this pair instead: before the
+ * term is applied at a new τ, a third operator is written over with α e^{fτ}, and then applied.
  *
- * The operators of cppqed-multidiagonal carry no frequencies. This class is the pair that the physics layer keeps
- * instead: before the term is applied at a new τ, a third operator is written over with α e^{fτ}, and then applied.
+ * Why a multidiagonal can be in a picture at all: with a free evolution U(τ) = diag(e^{−λ_k τ}), a term A of the
+ * Schrödinger picture becomes U(−τ) A U(τ) in the interaction picture, whose element between the levels m and n is
+ * A_mn e^{(λ_m−λ_n)τ}. The term keeps its diagonals, and each element gets a factor that depends on the two levels
+ * it connects. Here τ = t − t0 is the time since the instant at which the two pictures coincided, which the
+ * trajectories reset after every step.
+ *
+ * Being in the picture is not tied to this class. Any functional of the kind that receives τ is a term in the
+ * picture (the Jaynes–Cummings coupling is one that applies a mode’s operators between two rows of the state);
+ * this is the form of those that are multidiagonal as a whole, which a new subsystem or interaction gets from
+ * `interactionPicture` and `inPicture` below.
+ *
  * - Where the frequency is the same along a diagonal (a linear spectrum: a mode, a qubit, a spin), this takes one
  *   exponential for the diagonal. Otherwise (a Kerr term or kinetic energy in the propagator) one for each element.
  * - A diagonal of zero frequency is left alone, and a term without frequencies is applied as it is: the Schrödinger
