@@ -53,11 +53,13 @@ CPPQEDcore/
   quantumdynamics/    Hamiltonian, Liouvillian, ExactPropagator, InteractionPicture, ExpectationValues,
                       Composite.h (Broadcaster); namespace quantumdynamics
 CPPQEDelements/
-  subsystems/     Mode, Qbit, Spin, MultiLevel
-  interactions/   JaynesCummings.h (two levels fixed at compile time, or a list of pairs of levels at run time)
+  subsystems/     Mode, Qbit, Spin, MultiLevel, Particle (the motional degree of freedom)
+  interactions/   JaynesCummings.h (two levels fixed at compile time, or a list of pairs of levels at run time),
+                  ParticleCavity.h (a moving particle and one or two modes)
 examples/         jc_qjmc.cc, the reference executable; jc_master.cc, the same system under the master
                   equation; mode_qjmc.cc, a single mode, the simplest one; lambda_qjmc.cc, a three-level atom
-                  in a cavity (CMake builds every *.cc here; a new one needs CMake to be run again)
+                  in a cavity; particle_cavity_qjmc.cc, a particle moving along a cavity (CMake builds every
+                  *.cc here; a new one needs CMake to be run again)
 tests/            unit/ and physics/ (Catch2, one binary), regression/ (CTest, Python 3)
 benchmarks/       picture/: what the interaction picture brings end to end (#91): driver, raw results, tables;
                   bundle.sh and session.sh carry a timing session to a machine without the repository (the
@@ -210,6 +212,32 @@ cmake --build build --target <executable>
   - As a parameter a list is `(i,j,value),(i,j,value)…` or `none`, and a value for each level `v0,v1,…`. Such
     a parameter is read whole or not at all: its `operator>>` has to leave the stream at its end, or the
     option parser reads a second value from the rest and refuses both.
+- **The motional degree of freedom is in momentum space, and its mode functions have the algebra of
+  functions** (#63, 2026-12-26). `particle::Spatial{fin}` is a grid of 2^fin momenta in units of ħK (for
+  Δk = 1 the integers from −2^(fin−1)); the particle lives on a ring, x between ±π/Δk.
+  - The kinetic energy ω_rec k² is diagonal, and is what the exact propagator takes: a quadratic spectrum, so
+    the frequency of a term changes along its diagonals (tabulated, one exponential per element). There is no
+    decay: `IP` and `UIP` are the same.
+  - `particle::ModeFunction` is a finite Fourier series Σ c_n e^{inKx} (`expINKX`, `cosNKX`, `sinNKX`, `*`, `+`,
+    `conj`, `absSqr`): in a product the wavenumbers add, exactly. This replaced v2's `mfComposition` table.
+  - `op(f, dim)` puts c_n on the diagonal of offset **−n**: e^{inKx} raises the momentum index, like σ⁺ and
+    a†, so it is a lower diagonal. At +n it would be e^{−inKx}: a cosine hides that, a sine changes sign, a
+    running wave kicks the other way. Tests of a new term need a running wave for that reason.
+  - **The product of two functions is not the product of their operators on a grid:**
+    `op(cosNKX(K))*op(cosNKX(K))` has ¼ instead of ½ on the main diagonal at the K outermost states of either
+    end. A Hamiltonian means the function, so potentials and couplings are built as `op(absSqr(f))` or
+    `op(conj(f)*g)`, never as a product of `op`s (decided 2026-12-26; it is what v2 had). The dense reference
+    is the multiplication operator of the function (`multiplicationOperator` in `Physics.h`).
+  - The particle has no jumps: its Liouvillian is empty, and a quantum-jump trajectory refuses a system
+    without a Lindblad. Alone, it runs under the Schrödinger equation.
+  - It streams ⟨k⟩, ⟨k²⟩, ⟨x⟩, ⟨x²⟩: all linear in ρ (variances are for what evaluates the output), the position
+    that of the ring, by a double sum over the momentum grid at each output. There is no FFT in v3: initial
+    states (`wavePacket`, `hoState`) are written in momentum space.
+  - `ParticleCavity.h`, for the mode on axis 0 and the particle on axis 1: `dispersive` (U₀ a†a |f(x)|², with
+    the constant part of |f|², which v2 left to the mode's detuning), `scattering` (η a† g(x) + h.c., with
+    g = f_mode* f_pump: the photon of the mode goes with the conjugate of its mode function, so a photon
+    scattered into e^{iKx} takes K from the particle), `twoModes` (χ a₀† a₁ g(x) + h.c., of rank 3). Each
+    takes the propagators of what it couples, through `interactionPicture`.
 - **LDO abstracts over the state type.** Expectation values take a
   `lazy_density_operator`, so the same functional works for a pure state, a mixed state,
   and an ensemble average.
@@ -285,6 +313,7 @@ cmake --build build --target <executable>
 
 ## Current state and known problems
 
+**The motional degree of freedom works** (#63, 2026-12-26), with its couplings to one and two modes.
 **The multilevel system works** (#101, 2026-12-26), with its coupling to modes, in every picture and trajectory type.
 **The interaction picture works** (Phase 3, 2026-12-25), for Mode, Qbit and the Jaynes–Cummings coupling, in
 quantum-jump trajectories, the master equation and the Schrödinger equation, and every physics test runs in
@@ -314,16 +343,10 @@ The target is the C++QED paper (SciPost Physics Codebases, after the cppqed-mult
 2026-12-19), the phases and their checkpoints; milestone M7 and epic #97 hold what the paper needs beyond M1–M6. Keep it
 current when a phase or a decision closes.
 
-1. ~~Interaction-picture propagators through Mode, Qbit~~ (done 2026-12-25), and MDoF.
-2. Motional degree of freedom (v2 `Particle`/`ParticleCavity`).
-   - Momentum-space representation, `Spatial` grids.
-   - The kinetic propagator `exp(−i ω_rec k_j² τ)` becomes a `UnaryDiagonalPropagator`.
-   - `expINKX(nK, dim)` becomes a single-diagonal MultiDiagonal at offset `−nK`, and
-     `cos`/`sin` follow from it. It is a **lower** diagonal: `e^{inKx}` raises the momentum
-     index, like σ⁺ and a†. At `+nK` it would be `e^{−inKx}`, and `sin` would change sign.
-   - The 80-line `mfComposition` table is replaced by composition, `operator*`. A product
-     is that of the truncated matrices: `cos * cos` has ¼, not ½, on the main diagonal at
-     the K outermost states of either end. Decide per operator which one is meant (#63).
+1. ~~Interaction-picture propagators through Mode, Qbit~~ (done 2026-12-25), and the particle (2026-12-26).
+2. ~~Motional degree of freedom (v2 `Particle`/`ParticleCavity`).~~ Done 2026-12-26 (#63); the design
+   principles above have what it settled. Not ported: a wave packet defined in momentum space, tunnelling and
+   the ring cavity with a moving atom among v2's tests (#103).
 3. Restore autostop (`hana::for_each` over the TDP, or flatten it to
    `valarray<double>`).
 4. ~~Re-verify the master equation.~~ Done 2026-12-25 (the Bloch test is in `testMaster.cc`).
@@ -360,10 +383,13 @@ Later or under discussion, so **don't start these unasked**:
     made from. A new constraint that users can run into gets its assert here.
   - `testInteractionPicture.cc`: the exact propagator forward and backward, alone and lifted; a term in the
     picture against U(−τ) A U(τ) with dense matrices, for a linear and a quadratic spectrum, on one axis and
-    on two; the split of Mode's, Qbit's and MultiLevel's Hamiltonian in each picture, each part exactly once (#57, #98);
+    on two; the split of Mode's, Qbit's, MultiLevel's and Particle's Hamiltonian in each picture, each part exactly once (#57, #98);
     and the instant of a jump against −ln(r)/(2κ) (the first random number r from a twin engine), found
     forward only. A new subsystem goes into the test of the split.
   - `testPars.cc`: `Pars` structs can't be copied or moved, and parsing writes into them (#50)
+  - `testParticle.cc`: the grids, the algebra of the mode functions, their operators on the grid (e^{inKx}
+    raises, on a lower diagonal; the square of the truncated cos is not the truncation of cos²), the
+    parameters with a mode function by its name, and the initial states (#63)
   - `testMultiLevel.cc`: the lists of transitions as parameters (read whole, written back, through the option
     parser, into the description; what is malformed is refused), σ_ij and the Hamiltonian against dense
     matrices, the labels of the populations, and what `make` and the coupling refuse (#101)
@@ -383,8 +409,8 @@ Later or under discussion, so **don't start these unasked**:
   digits of `--streamSwitch` (#46), and that every jump is logged underway (#41). A refused run is expected
   to exit with code 1 (#102). `pictures.py` runs an executable in the pictures, also mixed among the
   subsystems, and compares what is streamed and the jumps with the Schrödinger picture, to 1e-7; it runs
-  for `jc_qjmc` and `jc_master`, and with `--system` for another system of two subsystems: `lambda_qjmc`
-  (its `--normTol` set tight: the instant of a jump is searched for to that tolerance, which is otherwise
+  for `jc_qjmc` and `jc_master`, and with `--system` for another system of two subsystems: `lambda_qjmc` and
+  `particle_cavity_qjmc` (their `--normTol` set tight: the instant of a jump is searched for to that tolerance, which is otherwise
   what limits the agreement of the pictures). `mode_qjmc_subnormals` (a CTest of its own, without Python) checks that the
   intro of a run says that subnormal numbers are flushed (#105).
 - Findings ledger: new findings get a GitHub issue; cite `#N` in the test name and the
@@ -443,7 +469,29 @@ Later or under discussion, so **don't start these unasked**:
     - In `testComposites.cc`: four levels alone as matrices, with two levels Qbit, three levels coupled to
       two modes through lists (the layout of an ion with its motion and a cavity), and a list of one pair
       against `hamiltonian<0,1>`. `Physics.h` has `ketBra`, `levelsHamiltonian` and `levelsJumps` for these.
-  - Still to come, with the phase it needs: the two limits of an atom moving in a cavity (#63).
+  - `testParticleMotion.cc`, the particle on its own (#63): the operator of a mode function and the Hamiltonian
+    against the definition (Fourier coefficients by quadrature), the streamed moments against dense operators,
+    a free wave packet against its closed formulas in every picture (1e-7), and a wave packet in a lattice
+    against the evolution with the dense Hamiltonian (`closedEvolution`) and against the oscillation of the
+    well at 2√(|V|ω_rec), which the anharmonicity lowers by σ² + x₁²/4 to first order.
+  - `testParticleCavity.cc`, the two sides of U₀ a†a |f(x)|² and the scattering terms (#63):
+    - with n photons the particle is in a classical lattice of the depth U₀n: the two runs agree to 1e-6
+      (the bad-cavity version of this limit needs a κ at which the test would take minutes);
+    - a heavy atom moves along a mode function, and the field of a lossy cavity follows: as a source
+      (d⟨a⟩/dt = (iδ−κ)⟨a⟩ − iη⟨g(x)⟩ is exact, and ⟨e^{inKx}⟩ of a free Gaussian packet is closed) with
+      sin Kx, sin 2Kx, cos Kx and the two running waves, to 5e-3, the deviation going with the square of the
+      pump (the recoil); and as a shift of a driven mode, where the reference averages over the classical
+      paths of the Wigner function. A reference that takes the mean position alone is off by 4%;
+    - an atom at rest (ω_rec = 0) couples two modes: two linear equations at each point of the position
+      grid, averaged over where the atom is, to 1e-7. The momentum grid has to hold the kicks: with 32
+      points and kicks of 3 the edge showed at 8e-5;
+    - a particle in a driven, lossy cavity with every term on a grid of 8 momenta: an ensemble, and Master
+      in every picture, against the dense reference.
+    - In `testComposites.cc`: the particle alone, a mode and a particle, and two modes and a particle with
+      the term of rank 3, as matrices. `Physics.h` has `momentum`, `position`, `multiplicationOperator` and
+      `closedEvolution` for these.
+  - Still to come of v2's tests of the particle (#103): tunnelling between the wells of a lattice, and the
+    ring cavity with a moving atom.
 
 Operators are truncated, so compare against the truncated dense result, never against
 textbook commutators.

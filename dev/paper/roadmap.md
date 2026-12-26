@@ -10,9 +10,10 @@ is being finalized.
 - Tracker: milestones M1–M6 as before, plus **M7 paper**; the paper's epic is #97.
 
 **Status, 2026-12-26:** Phase 0 is decided, and Phases 1, 2 (the master equation) and 3 (the interaction
-picture) are done. So is the multilevel system (#101), the one port that the example of the main text waited
-for. Phase 5 (the motional degree of freedom) is next, then Phase 4 (ensembles and autostop): the order is
-András's, of 2026-12-26.
+picture) are done. So are the multilevel system (#101), the one port that the example of the main text waited
+for, and Phase 5 (the motional degree of freedom, #63), in the order András set on 2026-12-26. Phase 4
+(ensembles and autostop) is next; after it every port that the paper needs is in, and Phase 6 (evidence) can
+start.
 
 There are no dates here. The order and the dependencies are fixed below; the pace is András's to set
 (the organization's *Target date* issue field can carry dates once he does).
@@ -213,14 +214,27 @@ needs no explicit `observerNoOp`.
 
 ### Phase 5: The motional degree of freedom (M5)
 
-#63: the operators (`e^{inKx}` as a single diagonal, `cos` and `sin` from it by composition), the kinetic
-propagator, the initial conditions, and the particle–cavity interactions. It needs #57 and #98 (the
-quadratic spectrum), and #35 and #36 for a particle with two modes. Physics tests: free propagation of a
-wave packet (interaction against Schrödinger picture), oscillation in a lattice potential, and the limits
-that v2 tested (#103): a heavy atom that a bad cavity's field follows, with each mode function, and the ring
-cavity.
+Done 2026-12-26.
 
-✔ A particle-in-cavity executable is in `examples/`, with its tests.
+~~#63: the operators (`e^{inKx}` as a single diagonal, `cos` and `sin` from it by composition), the kinetic
+propagator, the initial conditions, and the particle–cavity interactions.~~ The particle is in momentum space,
+with the kinetic energy in its exact propagator: the first quadratic spectrum in a subsystem.
+- Mode functions are finite Fourier series with the algebra of functions, which replaces v2's table of
+  compositions and has no restriction to equal wavenumbers. The open question of #63 is decided by it: the
+  square of the truncated `cos` is not the truncation of `cos²` (¼ instead of ½ at the edge of the grid), and
+  a Hamiltonian means the function, as v2's did.
+- The particle–cavity interactions are three terms: the dispersive coupling, the scattering from a pump into
+  a mode, and the scattering between two modes (rank 3). Two things differ from v2, both deliberately: the
+  dispersive coupling has the constant part of `|f(x)|²`, and in the scattering the photon of the mode goes
+  with the conjugate of its mode function in every configuration.
+- Physics tests: free propagation in every picture (1e-7); oscillation in a lattice against the dense
+  evolution and against the frequency of the well; a cavity with n photons as a lattice of the depth U₀n; a
+  heavy atom that the field of a lossy cavity follows, with sin Kx, sin 2Kx, cos Kx and the two running waves;
+  an atom at rest coupling two modes; an ensemble and Master against the dense master equation.
+- Left of v2's tests (#103): tunnelling, and the ring cavity with a moving atom. **For the paper:** the
+  benchmark of the interaction picture can now get its case with a quadratic spectrum (#91's note, #80).
+
+✔ A particle-in-cavity executable is in `examples/` (`particle_cavity_qjmc.cc`), with its tests. Holds.
 
 ### Phase 6: Evidence (M7)
 
@@ -276,8 +290,8 @@ the code.
 
 ## 5. Risks
 
-- **The motional degree of freedom is the long pole.** It is decided to be in (D2), so a slip there moves the
-  submission.
+- ~~**The motional degree of freedom is the long pole.**~~ It is in (2026-12-26). What is left of the ports is
+  Phase 4, which is small; the long items are now the benchmarks against three frameworks and the examples.
 - **D3 and D4 widen the path.** The example of the main text, the ion, brought the multilevel system (#101,
   done 2026-12-26), and a third framework to benchmark against means a third set of equivalent models to set up
   and check.

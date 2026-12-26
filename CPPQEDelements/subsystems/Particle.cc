@@ -1,462 +1,155 @@
-// Copyright András Vukics 2006–2023. Distributed under the Boost Software License, Version 1.0. (See accompanying file LICENSE.txt)
-#include "Particle_.h"
-
-#include "ParsParticle.h"
-#include "ParticleInitialCondition.h"
-
-#include "LazyDensityOperatorFFT.h"
-#include "TridiagonalHamiltonian.h"
+// Copyright András Vukics 2006–2026. Distributed under the Boost Software License, Version 1.0. (See accompanying file LICENSE.txt)
+#include "Particle.h"
 
 #include <boost/math/special_functions/hermite.hpp>
 
-#include "TMP_Tools.h"
-
-#include <boost/assign/list_of.hpp>
-#include <utility>
-
-using namespace std;
-using namespace cppqedutils;
-using namespace fft;
+#include <array>
+#include <cmath>
+#include <stdexcept>
+#include <string>
 
 
+using namespace cppqedutils; using namespace quantumdynamics;
 
-////////
-//
-// Exact
-//
-////////
+namespace md = ::quantumoperator::multidiagonal;
 
 
-namespace {
+particle::ModeFunction particle::expINKX(ptrdiff_t n) {return ModeFunction{{{n,1.}}};}
 
-const particle::Exact::Diagonal fExpFill(const particle::Spatial& space, double omrec)
+particle::ModeFunction particle::cosNKX(ptrdiff_t n) {return .5*(expINKX(n)+expINKX(-n));}
+
+particle::ModeFunction particle::sinNKX(ptrdiff_t n) {return dcomp{0.,-.5}*(expINKX(n)+(-1.)*expINKX(-n));} // (e^{inKx} − e^{−inKx})/2i
+
+
+particle::ModeFunction particle::modeFunction(ModeFunctionType type, size_t n)
 {
-  return particle::Exact::Diagonal(-1i*omrec*blitz::sqr(space.getK()));
-}
-
-} 
-
-
-particle::Exact::Exact(const Spatial& space, double omrec)
-  : FreeExact(space.getDimension()), details::Storage(space,omrec), factorExponents_(fExpFill(space,omrec))
-{
-}
-
-void particle::Exact::updateU(quantumdynamics::OneTime t) const
-{
-  getDiagonal()=exp(factorExponents_*t);
-}
- 
-
-//////////////
-//
-// Hamiltonian
-//
-//////////////
-
-
-namespace {
-
-const particle::Tridiagonal expINKX(size_t dim, ptrdiff_t nK)
-{
-  using particle::Tridiagonal;
-
-  typedef Tridiagonal::Diagonal Diag;
-
-  ptrdiff_t D=dim-(nK>0 ? nK : -nK);
-  if (D<0) return Tridiagonal();
-
-  Diag temp(D); temp=1;
-  if (nK>0) return Tridiagonal(Diag(),nK,temp);
-  else if (nK==0) return Tridiagonal(temp);
-  return Tridiagonal(Diag(),-nK,Diag(),temp);
-}
-
-
-const particle::Tridiagonal cosNKX(size_t dim, ptrdiff_t nK)
-{
-  return (expINKX(dim,nK)+expINKX(dim,-nK))/2.;
-}
-
-
-const particle::Tridiagonal hOverI(size_t dim, double vClass, const ModeFunction& mf)
-{
-  return (vClass && !isComplex(get<0>(mf))) ? vClass*(get<0>(mf)==MFT_SIN ? -1 : 1)*cosNKX(dim,get<1>(mf)<<1)/(2.*1i) : particle::Tridiagonal();
-}
-
-
-const particle::Tridiagonal::Diagonal mainDiagonal(const particle::Spatial& space, double omrec)
-{
-  return particle::Tridiagonal::Diagonal(1i*omrec*blitz::sqr(space.getK()));
-}
-
-
-} 
-
-
-namespace particle { // open it for the partial specializations
-
-template<>
-Hamiltonian<true >::Hamiltonian(const Spatial& space, double omrec, double vClass, const ModeFunction& mf)
-  : Base(furnishWithFreqs(hOverI(space.getDimension(),vClass,mf),mainDiagonal(space,omrec))), Exact(space,omrec)
-{
-}
-
-
-template<>
-Hamiltonian<false>::Hamiltonian(const Spatial& space, double omrec, double vClass, const ModeFunction& mf)
-  : Base(
-         Tridiagonal(mainDiagonal(space,-omrec))
-         +
-         hOverI(space.getDimension(),vClass,mf)
-         )
-{
-}
-
-
-template<> template<>
-Hamiltonian<false>::Hamiltonian(const Spatial& space, double omrec)
-  : Base(
-         Tridiagonal(mainDiagonal(space,-omrec))
-         )
-{
-}
-
-} // particle
-
-///////////
-//
-// Averaged
-//
-///////////
-
-
-particle::Averaged::Averaged(const Spatial& space)
-  : Base("Particle",{"<P>","VAR(P)","<X>","DEV(X)"}),
-    space_(space)
-{
-}
-
-
-auto particle::Averaged::average_v(NoTime, const LazyDensityOperator& matrix) const -> const Averages
-{
-  int dim=space_.getDimension();
-
-  auto averages(initializedAverages());
-  
-  const auto matrixX(quantumdata::ffTransform<tmptools::Vector<0> >(matrix,DIR_KX));
-  
-  for (int i=0; i<dim; i++) {
-
-    double diag=matrix(i);
-    averages(0)+=    space_.k(i) *diag;
-    averages(1)+=sqr(space_.k(i))*diag;
+  switch (type) {
+    case ModeFunctionType::sin  : return sinNKX(ptrdiff_t(n));
+    case ModeFunctionType::cos  : return cosNKX(ptrdiff_t(n));
+    case ModeFunctionType::plus : return expINKX(ptrdiff_t(n));
+    case ModeFunctionType::minus: return expINKX(-ptrdiff_t(n));
   }
+  throw std::logic_error("particle::modeFunction: unknown type");
+}
 
-  for (int i=0; i<dim; i++) {
-    double diag=matrixX->operator()(i);
-    averages(2)+=    space_.x(i) *diag; 
-    averages(3)+=sqr(space_.x(i))*diag;      
+
+std::istream& particle::operator>>(std::istream& is, ModeFunctionType& type)
+{
+  std::string name;
+  if (is>>name) {
+    if (name=="sin") type=ModeFunctionType::sin;
+    else if (name=="cos") type=ModeFunctionType::cos;
+    else if (name=="plus") type=ModeFunctionType::plus;
+    else if (name=="minus") type=ModeFunctionType::minus;
+    else is.setstate(std::ios_base::failbit);
   }
-
-  return averages;
+  return is;
 }
 
 
-
-void particle::Averaged::process_v(Averages& averages) const
+std::ostream& particle::operator<<(std::ostream& os, ModeFunctionType type)
 {
-  averages(1)-=sqr(averages(0));
-  averages(3)=sqrt(averages(3)-sqr(averages(2)));
+  switch (type) {
+    case ModeFunctionType::sin  : return os<<"sin";
+    case ModeFunctionType::cos  : return os<<"cos";
+    case ModeFunctionType::plus : return os<<"plus";
+    case ModeFunctionType::minus: return os<<"minus";
+  }
+  return os;
 }
 
 
-
-////////////////
-//
-// Highest level
-//
-////////////////
-
-ParticleBase::ParticleBase(size_t fin, 
-                           const RealFreqs& realFreqs, const ComplexFreqs& complexFreqs)
-  : Free(1<<fin,realFreqs,complexFreqs), Averaged(particle::Spatial(fin))
+void particle::tag_invoke(json::value_from_tag, json::value& jv, ModeFunctionType type)
 {
-  getParsStream()<<"Particle\n";
-  getSpace().header(getParsStream());
+  jv=type==ModeFunctionType::sin ? "sin" : type==ModeFunctionType::cos ? "cos" : type==ModeFunctionType::plus ? "plus" : "minus";
 }
 
 
-DrivenParticleBase::DrivenParticleBase(size_t fin, double vClass, const ModeFunction& mf,
-                                       const RealFreqs& realFreqs, const ComplexFreqs& complexFreqs)
-  : ParticleBase(fin,
-                 boost::assign::list_of(*realFreqs.begin()).range(next(realFreqs.begin()),realFreqs.end())({"vClass",vClass,1.}),
-                 complexFreqs),
-    vClass_(vClass), mf_(mf)
+particle::MultiDiagonal particle::op(const ModeFunction& f, size_t dim)
 {
-  getParsStream()<<"Pump "<<mf<<endl;
-}
-
-
-
-Particle::Particle(const particle::Pars& p)
-  : ParticleBase(p.fin,{RF{"omrec",p.omrec,1<<p.fin}}),
-    Exact(getSpace(),p.omrec)
-{
-}
-
-
-ParticleSch::ParticleSch(const particle::Pars& p)
-  : ParticleBase(p.fin,{RF{"omrec",p.omrec,sqr(1<<p.fin)}}),
-    Hamiltonian<false>(getSpace(),p.omrec)
-{
-  getParsStream()<<"Schroedinger picture.\n";
-}
-
-
-
-DrivenParticle::DrivenParticle(const particle::ParsDriven& p)
-  : DrivenParticleBase(p.fin,p.vClass,ModeFunction(p.modePart,p.kPart),{RF{"omrec",p.omrec,1<<p.fin}}),
-    Hamiltonian<true>(getSpace(),p.omrec,p.vClass,getMF())
-{
-}
-
-
-DrivenParticleSch::DrivenParticleSch(const particle::ParsDriven& p)
-  : DrivenParticleBase(p.fin,p.vClass,ModeFunction(p.modePart,p.kPart),{RF{"omrec" ,p.omrec,sqr(1<<p.fin)}}),
-    Hamiltonian<false>(getSpace(),p.omrec,p.vClass,getMF())
-{
-  getParsStream()<<"Schroedinger picture.\n";
-}
-
-
-//////////
-//
-// Helpers
-//
-//////////
-
-
-namespace {
-
-using particle::Spatial;
-
-const Spatial::Array fill(size_t fin, double d, double m)
-{
-  Spatial::Array res(1<<fin);
-  return res=d*blitz::tensor::i-m;
-}
-
-} 
-
-
-particle::Spatial::Spatial(size_t fin, double deltaK)
-  : fin_(fin),
-    xMax_(PI/deltaK), deltaX_(2*xMax_/(1<<fin)), kMax_(PI/deltaX_), deltaK_(deltaK),
-    x_(fill(fin,deltaX_,xMax_)), k_(fill(fin,deltaK_,kMax_))
-{
-}
-
-
-void particle::Spatial::header(std::ostream& os) const
-{
-  os<<"Spatial Degree of Freedom finesse="<<fin_<<" xMax="<<xMax_<<" deltaX="<<deltaX_<<" kMax="<<kMax_<<" deltaK="<<deltaK_<<std::endl;
-}
-
-
-
-auto particle::expINKX(particle::Ptr particle, ptrdiff_t nK) -> const Tridiagonal
-{
-  size_t dim=particle->getDimension();
-  Tridiagonal res(::expINKX(dim,nK));
-  if (const auto exact=dynamic_cast<const particle::Exact*>(particle.get())) res.furnishWithFreqs(mainDiagonal(get<0>(*exact),get<1>(*exact)));
+  MultiDiagonal res;
+  for (const auto& [n,c] : f.coefficients()) {
+    const size_t shift=size_t(n<0 ? -n : n);
+    if (shift<dim) res+=md::diagonal(-n,std::vector<dcomp>(dim-shift,c));
+  }
   return res;
 }
 
 
-auto particle::mfNKX(particle::Ptr particle, const ModeFunction& modeFunction) -> const Tridiagonal
+particle::MultiDiagonal particle::hamiltonian(const Spatial& space, double omrec, double vClass, const ModeFunction& f)
 {
-  ModeFunctionType mf(get<0>(modeFunction));
-  ptrdiff_t        nK(get<1>(modeFunction));
-  switch (mf) {
-  case MFT_SIN  : return sinNKX (particle,nK);
-  case MFT_COS  : return cosNKX (particle,nK);
-  case MFT_PLUS : return expINKX(particle,nK);
-  case MFT_MINUS:                            ;
-  }
-  return expINKX(particle,-nK);
+  const size_t dim=space.dimension();
+
+  std::vector<dcomp> kinetic(dim);
+  for (size_t j=0; j<dim; ++j) kinetic[j]=dcomp{0.,-omrec*sqr(space.k(j))}; // (ω_rec k²)/i
+
+  MultiDiagonal ham{md::diagonal(0,std::move(kinetic))};
+  if (vClass) ham+=(vClass/1.i)*op(absSqr(f),dim);
+
+  return ham;
 }
 
-auto particle::mfComposition(particle::Ptr particle, const ModeFunction& modeFunction1, const ModeFunction& modeFunction2) -> const Tridiagonal
+
+particle::ExpectationValues::ExpectationValues(const Spatial& space)
+  : k_(space.dimension()), weightX_(space.dimension()), weightXX_(space.dimension())
 {
-  ModeFunctionType mf1(get<0>(modeFunction1));
-  ModeFunctionType mf2(get<0>(modeFunction2));
-  ptrdiff_t        nK1(get<1>(modeFunction1));
-  ptrdiff_t        nK2(get<1>(modeFunction2));
-  ptrdiff_t        nK(abs(nK1));
-  ptrdiff_t        sign1 = mf1==MFT_SIN && nK1<0 ? -1 : 1;
-  ptrdiff_t        sign2 = mf2==MFT_SIN && nK2<0 ? -1 : 1;
-  ptrdiff_t        sign  = sign1*sign2;
-
-  if (abs(nK1) != abs(nK2)) throw std::runtime_error("Not a Tridiagonal");
-
-  if (mf1==MFT_PLUS  && nK1<0) { mf1=MFT_MINUS; nK1*=-1; }
-  if (mf1==MFT_MINUS && nK1<0) { mf1=MFT_PLUS;  nK1*=-1; }
-  if (mf2==MFT_PLUS  && nK2<0) { mf2=MFT_MINUS; nK2*=-1; }
-  if (mf2==MFT_MINUS && nK2<0) { mf2=MFT_PLUS;  nK2*=-1; }
-
-  Tridiagonal id(quantumoperator::identity(particle->getSpace().getDimension()));
-
-  typedef pair<ModeFunctionType,ModeFunctionType> MFPair;
-
-  MFPair mfs(mf1,mf2);
-
-  if (mfs == MFPair(MFT_SIN,MFT_SIN)){
-    return sign * (id-cosNKX(particle,2*nK)) / 2.;
+  const size_t dim=space.dimension();
+  for (size_t j=0; j<dim; ++j) k_[j]=space.k(j);
+  for (size_t d=0; d<dim; ++d) {
+    dcomp x=0, xx=0;
+    for (size_t j=0; j<dim; ++j) {
+      const dcomp phase{std::exp(dcomp{0.,double(d)*space.deltaK*space.x(j)})};
+      x+=space.x(j)*phase; xx+=sqr(space.x(j))*phase;
+    }
+    weightX_[d]=x/double(dim); weightXX_[d]=xx/double(dim);
   }
-  if (mfs == MFPair(MFT_COS,MFT_COS)){
-    return (id+cosNKX(particle,2*nK)) / 2.;
-  }
-  if (mfs == MFPair(MFT_SIN,MFT_COS) || mfs == MFPair(MFT_COS,MFT_SIN)){
-    return sign * sinNKX(particle,2*nK) / 2.;
-  }
-  if (mfs == MFPair(MFT_PLUS,MFT_PLUS) || mfs == MFPair(MFT_MINUS,MFT_MINUS)){
-    return id;
-  }
-  if (mfs == MFPair(MFT_PLUS,MFT_MINUS)){
-    return expINKX(particle,-2*nK);
-  }
-  if (mfs == MFPair(MFT_MINUS,MFT_PLUS)){
-    return expINKX(particle,2*nK);
-  }
-  if (mfs == MFPair(MFT_PLUS,MFT_SIN) || mfs == MFPair(MFT_SIN,MFT_MINUS)) {
-    return sign * (expINKX(particle, -2*nK)-id) * 1i/2.;
-  }
-  if (mfs == MFPair(MFT_PLUS,MFT_COS) || mfs == MFPair(MFT_COS,MFT_MINUS)) {
-    return (id + expINKX(particle,-2*nK)) / 2.;
-  }
-  if (mfs == MFPair(MFT_MINUS,MFT_COS) || mfs == MFPair(MFT_COS,MFT_PLUS)) {
-    return (id + expINKX(particle, 2*nK)) / 2.;
-  }
-  if (!(mfs == MFPair(MFT_MINUS,MFT_SIN) || mfs == MFPair(MFT_SIN,MFT_PLUS))) {
-    // this should never be reached
-    throw std::logic_error("In mfComposition");
-  }
-  return -sign * (expINKX(particle,2*nK)-id) * 1i/2.;
 }
 
-/*
-const Tridiagonal mfNKX_AbsSqr(ModeFunctionType mf, size_t dim, ptrdiff_t K)
+
+StateVector<1> particle::wavePacket(const Spatial& space, double x0, double k0, double sig)
 {
-  return (mfcomplex(mf) ? Identity(dim) : (mf==MFT_Sin ? -1 : 1)*cosNKX(dim,2*K))/2.;
-  // The other 1/2 should be taken into account separately!
-}
-*/
+  if (!(sig>0)) throw std::invalid_argument("particle::wavePacket: the width has to be positive");
 
-auto particle::wavePacket(const InitialCondition& init, const Spatial& space, bool kFlag) -> StateVector
-{
-  double 
-    offset1=PI*init.getX0(),
-    offset2=   init.getK0();
-
-  if (init.isInK()) {swap(offset1,offset2); offset2=-offset2;}
-
-  const Spatial::Array array(init.isInK() ? space.getK() : space.getX());
-
-  StateVectorLow psiLow(exp(-blitz::sqr(array-offset1)/(4*sqr(init.getSig()))+1i*array*offset2));
-
-  if      ( kFlag && !init.isInK()) quantumdata::ffTransform(psiLow,DIR_XK);
-  else if (!kFlag &&  init.isInK()) quantumdata::ffTransform(psiLow,DIR_KX);
-
-  StateVector res(psiLow,quantumdata::byReference); res.renorm();
-
+  // The Fourier transform of exp(−(x−x0)²/(4σ²) + ik0x): a Gaussian of variance 1/(4σ²) around k0, with the phase of the position
+  StateVector<1> res({space.dimension()},noInit);
+  for (size_t j=0; j<space.dimension(); ++j) {
+    const double k=space.k(j)-k0;
+    res(j)=std::exp(dcomp{-sqr(sig*k),-k*x0});
+  }
+  renorm(res);
   return res;
-
 }
 
 
-auto particle::wavePacket(const Pars& p, bool kFlag) -> StateVector
+StateVector<1> particle::hoState(const Spatial& space, size_t n, double x0, double sig)
 {
-  return wavePacket(p.init,Spatial(p.fin),kFlag);
-}
+  if (!(sig>0)) throw std::invalid_argument("particle::hoState: the width has to be positive");
 
+  // In position the n-th state is H_n(ξ) e^{−ξ²/2} with ξ = (x−x0)/s, where s = √2 σ for a ground state of the
+  // variance σ². Its Fourier transform is (−i)^n H_n(ks) e^{−(ks)²/2}, with the phase of the position
+  const double s=std::sqrt(2.)*sig;
+  const dcomp phase{std::array<dcomp,4>{dcomp{1.,0.},dcomp{0.,-1.},dcomp{-1.,0.},dcomp{0.,1.}}[n%4]}; // (−i)^n
 
-namespace {
-
-const particle::InitialCondition coherent(const particle::ParsDriven& p)
-{
-  return particle::InitialCondition(p.init.getX0(),p.init.getK0(),pow(p.omrec/fabs(p.vClass),.25)/sqrt(2),false);
-}
-
-}
-
-auto particle::wavePacket(const ParsDriven& p, bool kFlag) -> StateVector
-{
-  if (p.init.getSig()) return wavePacket(static_cast<const Pars&>(p),kFlag);
-  else                 return wavePacket(coherent(p),
-                                         Spatial(p.fin),
-                                         kFlag);
-}
-
-
-auto particle::hoState(int n, const InitialCondition& init, const Spatial& space, bool kFlag) -> StateVector
-{
-  if (n<0) n=0;
-
-  double kx0(PI*init.getX0());
-
-  size_t dim=space.getDimension();
-
-  StateVectorLow psiLow(dim);
-
-  for (size_t j=0; j<dim; j++) {
-    double temp=(space.getX()(j)-kx0)/init.getSig();
-    psiLow(j)=exp(-sqr(temp)/2.)*boost::math::hermite(n,temp);
+  StateVector<1> res({space.dimension()},noInit);
+  for (size_t j=0; j<space.dimension(); ++j) {
+    const double k=space.k(j);
+    res(j)=phase*boost::math::hermite(unsigned(n),k*s)*std::exp(dcomp{-sqr(k*s)/2,-k*x0});
   }
-
-  if (kFlag) quantumdata::ffTransform(psiLow,DIR_XK);
-  
-  StateVector res(psiLow,quantumdata::byReference); res.renorm();
-
+  renorm(res);
   return res;
-
 }
 
 
-auto particle::hoState(const Pars      & p, bool kFlag) -> StateVector
+double particle::groundStateWidth(double omrec, double vClass, size_t n)
 {
-  return hoState(p.hoInitn,p.init,Spatial(p.fin),kFlag);
+  if (!vClass || !n) throw std::invalid_argument("particle::groundStateWidth: there is no potential");
+  return std::pow(omrec/(std::abs(vClass)*sqr(double(n))),.25)/std::sqrt(2.);
 }
 
 
-auto particle::hoState(const ParsDriven& p, bool kFlag) -> StateVector
+StateVector<1> particle::init(const Pars& p)
 {
-  if (p.init.getSig()) return hoState(static_cast<const Pars&>(p),kFlag);
-  else                 return hoState(p.hoInitn,
-                                      coherent(p),
-                                      Spatial(p.fin),
-                                      kFlag);
-}
-
-
-auto particle::init(const Pars& p) -> StateVector
-{
-  if (const auto pp=dynamic_cast<const ParsDriven*>(&p))
-    return p.hoInitn<0 ? wavePacket(*pp) : hoState(*pp);
-  else
-    return p.hoInitn<0 ? wavePacket( p ) : hoState( p );
-}
-
-
-
-
-particle::Ptr particle::make(const Pars& p, QM_Picture qmp)
-{
-  return qmp==QMP_SCH ? Ptr(std::make_shared<ParticleSch>(p)) : Ptr(std::make_shared<Particle>(p));
-}
-
-
-particle::PtrDriven particle::makeDriven(const ParsDriven& p, QM_Picture qmp)
-{
-  return qmp==QMP_SCH ? PtrDriven(std::make_shared<DrivenParticleSch>(p)) : PtrDriven(std::make_shared<DrivenParticle>(p));
+  const Spatial space{p.fin};
+  const double x0=std::numbers::pi*p.x0, sig=p.sig ? p.sig : groundStateWidth(p.omrec,p.vClass,p.kPart);
+  return p.hoInitn<0 ? wavePacket(space,x0,p.k0,sig) : hoState(space,size_t(p.hoInitn),x0,sig);
 }

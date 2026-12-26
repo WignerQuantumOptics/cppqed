@@ -7,6 +7,7 @@
 #include "InteractionPicture.h"
 #include "Mode.h"
 #include "MultiLevel.h"
+#include "Particle.h"
 #include "Qbit.h"
 #include "QuantumJumpMonteCarlo.h"
 
@@ -219,7 +220,7 @@ TEST_CASE("A term on two axes in the picture of two subsystems, one of them with
 }
 
 
-TEST_CASE("The Hamiltonian of a subsystem split for a picture: each part of it is in the propagator or in the term, exactly once — #57, #58", "[picture][mode][qbit][multilevel]")
+TEST_CASE("The Hamiltonian of a subsystem split for a picture: each part of it is in the propagator or in the term, exactly once — #57, #58", "[picture][mode][qbit][multilevel][particle]")
 {
   SECTION("Mode, with a Kerr term and at finite temperature") {
     const size_t cutoff=8;
@@ -317,6 +318,38 @@ TEST_CASE("The Hamiltonian of a subsystem split for a picture: each part of it i
       if (!lambda.empty()) for (double tau : {.3,-.2}) {
         CMatrix rest{H}; for (size_t k=0; k<lambda.size(); ++k) rest(k,k)+=lambda[k];
         CHECK(largest(matrixOf<1>({levels},term,tau)-inPictureOf(rest,lambda,tau))<1e-13);
+      }
+    }
+  }
+
+  SECTION("Particle, with a potential: the kinetic energy is all that the propagator takes") {
+    const particle::Spatial space{3};
+    const size_t dim=space.dimension();
+    const double omrec=.7, vClass=-3.;
+
+    const CMatrix H{matrixOf<1>({dim},particle::hamiltonian(space,omrec,vClass,particle::sinNKX(1)),0.)};
+
+    for (Picture picture : {Picture::interaction,Picture::unitaryInteraction,Picture::schrödinger}) {
+      const auto [term,ex]=inPicture(particle::hamiltonian(space,omrec,vClass,particle::sinNKX(1)),picture);
+      const Spectrum& lambda{ex.spectrum};
+
+      CAPTURE(int(picture));
+      CHECK(lambda.empty()==(picture==Picture::schrödinger));
+
+      CMatrix generator{matrixOf<1>({dim},term,0.)};
+      for (size_t k=0; k<lambda.size(); ++k) generator(k,k)-=lambda[k];
+      CHECK(largest(generator-H)<1e-14);
+
+      if (!lambda.empty()) {
+        // there is no decay, so the picture and its unitary part are the same: i(ω_rec k² + V/2), the constant being
+        // that of sin², with k from −4
+        for (size_t j=0; j<dim; ++j) CHECK(std::abs(lambda[j]-dcomp{0.,omrec*sqr(double(j)-4.)+vClass/2})<1e-14);
+        CHECK(matrixOf<1>({dim},term,0.).diagonal().cwiseAbs().maxCoeff()==0.);
+        CHECK(term.dependsOnTime());
+        for (double tau : {.3,-.2}) {
+          CMatrix rest{H}; for (size_t k=0; k<lambda.size(); ++k) rest(k,k)+=lambda[k];
+          CHECK(largest(matrixOf<1>({dim},term,tau)-inPictureOf(rest,lambda,tau))<1e-13);
+        }
       }
     }
   }

@@ -10,6 +10,7 @@
 #include "JaynesCummings.h"
 #include "Mode.h"
 #include "MultiLevel.h"
+#include "ParticleCavity.h"
 #include "Qbit.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -448,5 +449,123 @@ TEST_CASE("The coupling of a list with one pair of levels is the Jaynes–Cummin
     for (double tau : {0.,.3,-.2})
       CHECK(largest(matrixOfHamiltonian(extents,jaynescummings::hamiltonian(2,cutoff,{{0,1,g}},exQ,exM),tau)
                     -matrixOfHamiltonian(extents,jaynescummings::hamiltonian<0,1>(cutoff,g,exQ,exM),tau))<1e-14);
+  }
+}
+
+
+TEST_CASE("Particle as matrices: the kinetic energy in the propagator, and a potential in its picture — #63", "[physics][particle][picture]")
+{
+  // The spectrum of the propagator is quadratic, so the frequency of the potential’s terms changes along their diagonals
+  const particle::Spatial space{3};
+  const size_t dim=space.dimension();
+  const double omrec=.7, vClass=-3.;
+
+  const CMatrix K{momentum(dim)};
+  const MasterEquation master{omrec*K*K+vClass*multiplicationOperator(dim,[] (double x) {return dcomp{sqr(std::sin(2*x))};}),{}};
+
+  for (Picture picture : pictures) {
+    const auto [d,ha,li,ev,ex,descr]=particle::make(space,omrec,vClass,particle::sinNKX(2),json::object{},picture);
+    CAPTURE(pictureName(picture));
+    CHECK(d==dim);
+    CHECK(li.empty());
+    CHECK(ex.spectrum.empty()==(picture==Picture::schrödinger));
+    if (picture!=Picture::schrödinger) CHECK(std::abs(ex.spectrum[1]-ex.spectrum[0]-dcomp{0.,omrec*(9.-16.)})<1e-14); // i ω_rec k², at k = −3 and −4
+    checkPicture<1>({dim},ha,ex,{ex.spectrum},master.nonHermitian());
+  }
+}
+
+
+TEST_CASE("A mode and a particle, as matrices: the dispersive coupling and the scattering from a pump, in every picture — #63", "[physics][composite][particle][picture]")
+{
+  // The mode has the mode function cos Kx along the axis of the particle, which a running wave e^{2iKx} pumps along the
+  // same axis, and which sits in the classical field sin 2Kx as well. The scattering has the two wavenumbers 1 and 2,
+  // which v2 could not compose.
+  const size_t cutoff=4;
+  const particle::Spatial space{3};
+  const size_t dim=space.dimension();
+  const double deltaM=-.6, kappa=.5, nTh=.15, omrec=.7, vClass=-3., uNot=-1.3;
+  const dcomp etaM{.6,-.4}, etaEff{.8,.3};
+
+  // the mode is on axis 0, the fast index
+  const std::vector<size_t> dims{cutoff,dim};
+  const Extents<2> extents{cutoff,dim};
+  const CMatrix a{onAxis(dims,0,lowering(cutoff))}, K{onAxis(dims,1,momentum(dim))},
+                potential{onAxis(dims,1,multiplicationOperator(dim,[] (double x) {return dcomp{sqr(std::sin(2*x))};}))},
+                intensity{onAxis(dims,1,multiplicationOperator(dim,[] (double x) {return dcomp{sqr(std::cos(x))};}))},
+                g{onAxis(dims,1,multiplicationOperator(dim,[] (double x) {return std::cos(x)*std::exp(dcomp{0.,2*x});}))};
+
+  const std::vector<CMatrix> J{std::sqrt(2*kappa*(nTh+1))*a,std::sqrt(2*kappa*nTh)*a.adjoint()};
+  const MasterEquation master{ladderHamiltonian(a,deltaM,etaM)+omrec*K*K+vClass*potential
+                              +uNot*a.adjoint()*a*intensity+etaEff*a.adjoint()*g+std::conj(etaEff)*a*g.adjoint(),J};
+  CHECK(largest(master.H-master.H.adjoint())<1e-13);
+
+  const particle::ModeFunction f{particle::cosNKX(1)};
+
+  for (Picture pictureM : pictures) for (Picture pictureP : pictures) {
+    const auto [dimM,haM,liM,evM,exM,descrM]=mode::make(cutoff,deltaM,0.,etaM,kappa,nTh,json::object{},pictureM);
+    const auto [dimP,haP,liP,evP,exP,descrP]=particle::make(space,omrec,vClass,particle::sinNKX(2),json::object{},pictureP);
+
+    Broadcaster<2,0> bM{extents};
+    Broadcaster<2,1> bP{extents};
+    const auto ha{hana::make_tuple(bM(haM),bP(haP),
+                                   particlecavity::dispersive(cutoff,dim,uNot,f,exM,exP),
+                                   particlecavity::scattering(cutoff,dim,etaEff,conj(f)*particle::expINKX(2),exM,exP))};
+    const auto ex{hana::make_tuple(bM(exM),bP(exP))};
+    auto li{bM(liM)}; append(li,bP(liP));
+
+    CAPTURE(pictureName(pictureM),pictureName(pictureP));
+    checkPicture(extents,ha,ex,{exM.spectrum,exP.spectrum},master.nonHermitian());
+    checkJumps(extents,li,J);
+  }
+}
+
+
+TEST_CASE("Two modes and a particle that scatters between them, as matrices, in every picture — #63", "[physics][composite][particle][picture]")
+{
+  // The two modes of a cavity with the mode functions sin Kx and cos 2Kx on the axes 0 and 1, the particle on axis 2.
+  // Each mode has its dispersive coupling, lifted over its axis and that of the particle; the term of rank 3 takes a
+  // photon from one mode to the other
+  const size_t cutoff0=3, cutoff1=3;
+  const particle::Spatial space{3};
+  const size_t dim=space.dimension();
+  const double omrec=.7, uNot0=-1.3, uNot1=-.8;
+  const dcomp chi{.9,-.4};
+
+  const std::vector<size_t> dims{cutoff0,cutoff1,dim};
+  const Extents<3> extents{cutoff0,cutoff1,dim};
+  const CMatrix a0{onAxis(dims,0,lowering(cutoff0))}, a1{onAxis(dims,1,lowering(cutoff1))}, K{onAxis(dims,2,momentum(dim))},
+                intensity0{onAxis(dims,2,multiplicationOperator(dim,[] (double x) {return dcomp{sqr(std::sin(x))};}))},
+                intensity1{onAxis(dims,2,multiplicationOperator(dim,[] (double x) {return dcomp{sqr(std::cos(2*x))};}))},
+                g{onAxis(dims,2,multiplicationOperator(dim,[] (double x) {return dcomp{std::sin(x)*std::cos(2*x)};}))};
+
+  const std::vector<CMatrix> J{std::sqrt(2*.5*1.2)*a0,std::sqrt(2*.5*.2)*a0.adjoint(),std::sqrt(2*.8)*a1};
+  const MasterEquation master{ladderHamiltonian(a0,1.3,{.4,.1})+ladderHamiltonian(a1,-.9,{-.2,.6})+omrec*K*K
+                              +uNot0*a0.adjoint()*a0*intensity0+uNot1*a1.adjoint()*a1*intensity1
+                              +chi*a0.adjoint()*a1*g+std::conj(chi)*a0*a1.adjoint()*g.adjoint(),J};
+  CHECK(largest(master.H-master.H.adjoint())<1e-13);
+
+  const particle::ModeFunction f0{particle::sinNKX(1)}, f1{particle::cosNKX(2)};
+
+  for (Picture pictureM : pictures) for (Picture pictureP : pictures) {
+    const auto [dim0,ha0,li0,ev0,ex0,descr0]=mode::make(cutoff0,1.3,0.,dcomp{.4,.1},.5,.2,json::object{},pictureM);
+    const auto [dim1,ha1,li1,ev1,ex1,descr1]=mode::make(cutoff1,-.9,0.,dcomp{-.2,.6},.8,0.,json::object{},pictureM);
+    const auto [dimP,haP,liP,evP,exP,descrP]=particle::make(space,omrec,0.,particle::ModeFunction{},json::object{},pictureP);
+
+    Broadcaster<3,0> b0{extents};
+    Broadcaster<3,1> b1{extents};
+    Broadcaster<3,2> bP{extents};
+    Broadcaster<3,0,2> b0P{extents};
+    Broadcaster<3,1,2> b1P{extents};
+
+    const auto ha{hana::make_tuple(b0(ha0),b1(ha1),bP(haP),
+                                   b0P(particlecavity::dispersive(cutoff0,dim,uNot0,f0,ex0,exP)),
+                                   b1P(particlecavity::dispersive(cutoff1,dim,uNot1,f1,ex1,exP)),
+                                   particlecavity::twoModes(cutoff0,cutoff1,dim,chi,conj(f0)*f1,ex0,ex1,exP))};
+    const auto ex{hana::make_tuple(b0(ex0),b1(ex1),bP(exP))};
+    auto li{b0(li0)}; append(li,b1(li1));
+
+    CAPTURE(pictureName(pictureM),pictureName(pictureP));
+    checkPicture(extents,ha,ex,{ex0.spectrum,ex1.spectrum,exP.spectrum},master.nonHermitian());
+    checkJumps(extents,li,J);
   }
 }

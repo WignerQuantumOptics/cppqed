@@ -15,6 +15,8 @@
 #include <Eigen/Eigenvalues>
 
 #include <cmath>
+#include <functional>
+#include <numbers>
 #include <vector>
 
 
@@ -162,6 +164,55 @@ inline std::vector<CMatrix> levelsJumps(size_t dim, const auto& decays)
 {
   std::vector<CMatrix> res;
   for (const auto& [i,j,gamma] : decays) if (gamma) res.push_back(std::sqrt(2.*gamma)*ketBra(dim,i,j));
+  return res;
+}
+
+/// The momentum of a particle on a grid of `dim` points, as Particle has it for Δk = 1: the integers from −dim/2
+inline CMatrix momentum(size_t dim)
+{
+  CMatrix res{CMatrix::Zero(dim,dim)};
+  for (size_t j=0; j<dim; ++j) res(j,j)=double(j)-double(dim)/2;
+  return res;
+}
+
+/// The operator of a function f(x) of period 2π on that grid, from its definition: the element between the momenta
+/// k_a and k_b is the Fourier coefficient of f at a − b, which is calculated here by quadrature
+/** The states that the function would take off the grid are lost: this is the truncation of the function’s operator. */
+inline CMatrix multiplicationOperator(size_t dim, const std::function<dcomp(double)>& f)
+{
+  const size_t points=4*dim; // exact for the wavenumbers below 2·dim
+  std::vector<dcomp> c(2*dim-1,0.); // the coefficients at −(dim−1) … dim−1
+  for (size_t m=0; m<points; ++m) {
+    const double x=2*std::numbers::pi*double(m)/double(points);
+    const dcomp value{f(x)};
+    for (size_t n=0; n<c.size(); ++n) c[n]+=value*std::exp(dcomp{0.,-(double(n)-double(dim-1))*x})/double(points);
+  }
+  CMatrix res(dim,dim);
+  for (size_t a=0; a<dim; ++a) for (size_t b=0; b<dim; ++b) res(a,b)=c[a+dim-1-b];
+  return res;
+}
+
+/// The position of a particle on the ring, and its square, in the momentum representation: the points
+/// x_j = 2πj/dim − π of the position grid, each with its projector, |x_j⟩ having the amplitudes e^{−ik_a x_j}/√dim
+inline CMatrix position(size_t dim, int power=1)
+{
+  CMatrix res{CMatrix::Zero(dim,dim)};
+  for (size_t j=0; j<dim; ++j) {
+    const double x=2*std::numbers::pi*double(j)/double(dim)-std::numbers::pi;
+    CVector ket(dim);
+    for (size_t a=0; a<dim; ++a) ket(a)=std::exp(dcomp{0.,-(double(a)-double(dim)/2)*x})/std::sqrt(double(dim));
+    res+=std::pow(x,power)*ket*ket.adjoint();
+  }
+  return res;
+}
+
+/// ψ(t) = e^{−iHt}ψ(0) of a closed system at the given times, from the eigenvalues and eigenvectors of the Hermitian H
+inline std::vector<CVector> closedEvolution(const CMatrix& H, const CVector& psi, const std::vector<double>& times)
+{
+  const Eigen::SelfAdjointEigenSolver<CMatrix> eigen{H};
+  const CVector c{eigen.eigenvectors().adjoint()*psi};
+  std::vector<CVector> res;
+  for (double t : times) res.push_back(eigen.eigenvectors()*((dcomp{0.,-t}*eigen.eigenvalues().cast<dcomp>().array()).exp()*c.array()).matrix());
   return res;
 }
 

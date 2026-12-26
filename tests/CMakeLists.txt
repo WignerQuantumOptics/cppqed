@@ -16,8 +16,8 @@ target_compile_definitions(cppqedTestsHeadersCopy PRIVATE ODR_COPY="2")
 target_link_libraries(cppqedTestsHeadersCopy PRIVATE CPPQED::CPPQEDelements Catch2::Catch2)
 
 add_executable(cppqedTests unit/testOperators.cc unit/testSlicing.cc unit/testComposite.cc unit/testDissipation.cc unit/testODE.cc unit/testPars.cc unit/testTrajectory.cc
-                           unit/testRandom.cc unit/testCompileTime.cc unit/testInteractionPicture.cc unit/testSubnormals.cc unit/testMultiLevel.cc
-                           physics/testPhysics.cc physics/testComposites.cc physics/testMaster.cc physics/testLambdaAtom.cc
+                           unit/testRandom.cc unit/testCompileTime.cc unit/testInteractionPicture.cc unit/testSubnormals.cc unit/testMultiLevel.cc unit/testParticle.cc
+                           physics/testPhysics.cc physics/testComposites.cc physics/testMaster.cc physics/testLambdaAtom.cc physics/testParticleMotion.cc physics/testParticleCavity.cc
                            unit/testHeaders.cc
                            $<TARGET_OBJECTS:cppqedTestsHeadersCopy>)
 target_link_libraries(cppqedTests PRIVATE CPPQED::CPPQEDelements Catch2::Catch2WithMain)
@@ -65,6 +65,11 @@ if(Python3_Interpreter_FOUND)
            COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/regression/pictures.py $<TARGET_FILE:lambda_qjmc>
                    --system "--deltasa 0,0.5,-2 --etasa (0,2,3) --gammasa (0,2,1),(1,2,.8),(0,1,.3) --gs (1,2,1.5),(0,1,(0,.4)) --etam 1.5 --kappam 1 --deltam -5 --cutoffm 12 --dc 0 --Dt 0.25 --T 4 --epsRel 1e-10 --epsAbs 1e-13 --normTol 1e-10 --precision 12"
                    a:atom m:mode)
+  # ... and for a particle moving along a cavity, in a classical field that it scatters into the mode (#63)
+  add_test(NAME particle_cavity_qjmc_pictures
+           COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/regression/pictures.py $<TARGET_FILE:particle_cavity_qjmc>
+                   --system "--etam 1.5 --kappam 1 --deltam -2 --cutoffm 8 --Unot -2 --modeCav cos --omrecp 0.5 --finp 4 --x0p 0.3 --sigp 0.5 --vClassp -3 --dc 0 --Dt 0.25 --T 4 --epsRel 1e-10 --epsAbs 1e-13 --normTol 1e-10 --precision 12"
+                   m:mode p:particle)
 else()
   message(WARNING "Python 3 not found: regression tests disabled")
 endif()

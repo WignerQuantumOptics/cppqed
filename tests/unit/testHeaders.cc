@@ -5,6 +5,7 @@
 #include "JaynesCummings.h"
 #include "Mode.h"
 #include "MultiLevel.h"
+#include "ParticleCavity.h"
 #include "Qbit.h"
 #include "Spin.h"
 #include "QuantumJumpMonteCarlo.h"
