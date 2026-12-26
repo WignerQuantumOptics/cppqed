@@ -6,6 +6,7 @@
 #include "Composite.h"
 #include "InteractionPicture.h"
 #include "Mode.h"
+#include "MultiLevel.h"
 #include "Qbit.h"
 #include "QuantumJumpMonteCarlo.h"
 
@@ -218,7 +219,7 @@ TEST_CASE("A term on two axes in the picture of two subsystems, one of them with
 }
 
 
-TEST_CASE("The Hamiltonian of a subsystem split for a picture: each part of it is in the propagator or in the term, exactly once — #57, #58", "[picture][mode][qbit]")
+TEST_CASE("The Hamiltonian of a subsystem split for a picture: each part of it is in the propagator or in the term, exactly once — #57, #58", "[picture][mode][qbit][multilevel]")
 {
   SECTION("Mode, with a Kerr term and at finite temperature") {
     const size_t cutoff=8;
@@ -277,6 +278,45 @@ TEST_CASE("The Hamiltonian of a subsystem split for a picture: each part of it i
       if (!lambda.empty()) for (double tau : {.3,-.2,.3}) {
         CMatrix rest{H}; for (size_t k=0; k<lambda.size(); ++k) rest(k,k)+=lambda[k];
         CHECK(largest(matrixOf<1>({2},ha,tau)-inPictureOf(rest,lambda,tau))<1e-13);
+      }
+    }
+  }
+
+  SECTION("MultiLevel, with detunings and decays that have no regularity") {
+    const size_t levels=4;
+    const std::vector<double> deltas{0.,.7,-1.3,2.1};
+    const multilevel::Transitions<dcomp> drives{{0,2,{.6,-.3}},{1,3,{-.2,.9}},{1,2,{.4,.1}}};
+    const multilevel::Transitions<double> decays{{0,2,.4},{1,2,.3},{3,1,.25},{2,2,.15}};
+
+    const CMatrix H{matrixOf<1>({levels},multilevel::hamiltonian(deltas,drives,decays),0.)};
+
+    for (Picture picture : {Picture::interaction,Picture::unitaryInteraction,Picture::schrödinger}) {
+      const auto [term,ex]=inPicture(multilevel::hamiltonian(deltas,drives,decays),picture);
+      const Spectrum& lambda{ex.spectrum};
+
+      CAPTURE(int(picture));
+      CHECK(lambda.empty()==(picture==Picture::schrödinger));
+
+      CMatrix generator{matrixOf<1>({levels},term,0.)};
+      for (size_t k=0; k<lambda.size(); ++k) generator(k,k)-=lambda[k];
+      CHECK(largest(generator-H)<1e-14);
+
+      if (picture==Picture::interaction) {
+        // the propagator has the detuning and the decay of each level: on level 2, γ = .4 + .3 + .15 and δ = −1.3
+        CHECK(matrixOf<1>({levels},term,0.).diagonal().cwiseAbs().maxCoeff()==0.);
+        CHECK(std::abs(lambda[2]-dcomp{.85,1.3})<1e-14);
+        CHECK(std::abs(lambda[0])==0.);
+      }
+      if (picture==Picture::unitaryInteraction) {
+        for (dcomp l : lambda) CHECK(l.real()==0.);
+        CHECK(std::abs(matrixOf<1>({levels},term,0.)(2,2)+.85)<1e-14);
+      }
+
+      // each drive has a frequency of its own: the difference of the two levels it connects
+      CHECK(term.dependsOnTime()==(picture!=Picture::schrödinger));
+      if (!lambda.empty()) for (double tau : {.3,-.2}) {
+        CMatrix rest{H}; for (size_t k=0; k<lambda.size(); ++k) rest(k,k)+=lambda[k];
+        CHECK(largest(matrixOf<1>({levels},term,tau)-inPictureOf(rest,lambda,tau))<1e-13);
       }
     }
   }

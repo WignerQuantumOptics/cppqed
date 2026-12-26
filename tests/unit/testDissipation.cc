@@ -1,7 +1,8 @@
 // Copyright András Vukics 2026. Distributed under the Boost Software License, Version 1.0. (See accompanying file LICENSE.txt)
-// The non-Hermitian Hamiltonians of Mode and Qbit against their jump operators (#32, #33, #40),
+// The non-Hermitian Hamiltonians of Mode, Qbit and MultiLevel against their jump operators (#32, #33, #40, #101),
 // thermal equilibrium along a quantum-jump trajectory, and the normalization of its initial state (#38).
 #include "Mode.h"
+#include "MultiLevel.h"
 #include "Qbit.h"
 #include "QuantumJumpMonteCarlo.h"
 
@@ -107,6 +108,24 @@ TEST_CASE("Qbit: the anti-Hermitian part of H is γ₋|1⟩⟨1| + γ₊|0⟩⟨
     CHECK_THAT(normSqrDerivative(ha,level(0,2)), WithinAbs(-2*gamma_p,tol)); // the lower state decays by gain alone
     CHECK_THAT(normSqrDerivative(ha,level(1,2)), WithinAbs(-2*gamma_m,tol));
   }
+}
+
+
+TEST_CASE("MultiLevel: the anti-Hermitian part of H is Σγ|j⟩⟨j| over the decays from j, so d‖ψ‖²/dt = −Σ‖Jψ‖² — #32, #101", "[multilevel][qjmc]")
+{
+  // decays out of three of the four levels, two of them from the same one, in both directions, and a dephasing;
+  // detunings and drives are Hermitian. In the Schrödinger picture, where the whole Hamiltonian is in `ha`
+  const multilevel::PerLevel<double,4> deltas{{0.,.7,-1.3,2.1}};
+  const multilevel::Transitions<dcomp> drives{{0,2,{.6,-.3}},{1,3,{-.2,.9}}};
+  const multilevel::Transitions<double> decays{{0,2,.4},{1,2,.3},{3,1,.25},{2,2,.15},{0,3,.2}};
+
+  const auto [levels,ha,li,ev,ex,descr]=multilevel::make<4>(deltas,drives,decays,json::object{},Picture::schrödinger);
+  REQUIRE(li.size()==5);
+  checkNormDecay(ha,li,probe(4));
+  CHECK_THAT(normSqrDerivative(ha,level(0,4)), WithinAbs(0.,tol)); // nothing leaves level 0
+  CHECK_THAT(normSqrDerivative(ha,level(1,4)), WithinAbs(-2*.25,tol));
+  CHECK_THAT(normSqrDerivative(ha,level(2,4)), WithinAbs(-2*(.4+.3+.15),tol));
+  CHECK_THAT(normSqrDerivative(ha,level(3,4)), WithinAbs(-2*.2,tol));
 }
 
 

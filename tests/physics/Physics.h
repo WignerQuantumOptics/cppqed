@@ -138,6 +138,33 @@ inline CMatrix ladderHamiltonian(const CMatrix& a, double delta, dcomp eta) {ret
 inline CMatrix coupling(const CMatrix& sigma, const CMatrix& a, dcomp g) {return 1i*(std::conj(g)*sigma*a.adjoint()-g*sigma.adjoint()*a);}
 
 
+/// |i⟩⟨j| in a system of `dim` levels
+inline CMatrix ketBra(size_t dim, size_t i, size_t j)
+{
+  CMatrix res{CMatrix::Zero(dim,dim)};
+  res(i,j)=1.;
+  return res;
+}
+
+/// The Hamiltonian of a system of levels as MultiLevel defines it: −Σ δ_k|k⟩⟨k| + i Σ (η|j⟩⟨i| − η*|i⟩⟨j|) over the drives (i,j,η)
+/** `drives` is any range of triplets, so that the reference needs nothing of the framework’s. */
+inline CMatrix levelsHamiltonian(const std::vector<double>& deltas, const auto& drives)
+{
+  const size_t dim=deltas.size();
+  CMatrix res{CMatrix::Zero(dim,dim)};
+  for (size_t k=0; k<dim; ++k) res(k,k)=-deltas[k];
+  for (const auto& [i,j,eta] : drives) res+=1i*(dcomp{eta}*ketBra(dim,j,i)-std::conj(dcomp{eta})*ketBra(dim,i,j));
+  return res;
+}
+
+/// The jump operators √(2γ)|i⟩⟨j| of the decays (i,j,γ) of a system of `dim` levels, those of nonzero rate
+inline std::vector<CMatrix> levelsJumps(size_t dim, const auto& decays)
+{
+  std::vector<CMatrix> res;
+  for (const auto& [i,j,gamma] : decays) if (gamma) res.push_back(std::sqrt(2.*gamma)*ketBra(dim,i,j));
+  return res;
+}
+
 /// An operator of one subsystem in a system with the given dimensions: Kronecker products with identities, axis 0 fastest
 inline CMatrix onAxis(const std::vector<size_t>& dims, size_t axis, const CMatrix& op)
 {

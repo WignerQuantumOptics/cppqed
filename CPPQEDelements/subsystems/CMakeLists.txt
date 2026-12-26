@@ -5,7 +5,7 @@ add_library(CPPQEDelements_subsystems OBJECT
             Mode.cc
 #            BichromaticMode.cc HomodynedMode.cc ParsMode.cc
 #            ParsParticle.cc Particle.cc DrivenTwoLevelAtom.cc
-            Qbit.cc Spin.cc # TimeIndependentMatrixHamiltonian.cc
+            MultiLevel.cc Qbit.cc Spin.cc # TimeIndependentMatrixHamiltonian.cc
             )
 add_library(CPPQED::CPPQEDelements_subsystems ALIAS CPPQEDelements_subsystems)
 

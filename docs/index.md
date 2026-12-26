@@ -648,7 +648,47 @@ Lindblads: `loss(gamma_m)`, `gain(gamma_p)`, dephasing (commented out).
 
 `multidiagonal` sub-namespace defines `splus`, `sminus`, `sx`, `sy`, `sz` as `MultiDiagonal<1>` — with a TODO to define a leaner `Sigma` sparse type.
 
-### 6.3 Composite.h — Broadcaster
+### 6.3 MultiLevel.h / MultiLevel.cc — a System of N Levels
+
+An atom or ion of any level scheme: $N$ levels, with coherent drives and decays between pairs of them, and with pairs of them coupled to modes (§6.5). With two levels it is the qubit of §6.2, which the tests check matrix by matrix.
+
+**The frame.** Levels of energies $h_k$, with drives of frequencies $\omega_{ij}$ on some of their transitions, have a Hamiltonian that depends on time. The transformation $U = e^{-it\sum_k\Omega_k|k\rangle\langle k|}$ removes the time dependence if the $\Omega_k$ can be chosen with $\Omega_j-\Omega_i=\omega_{ij}$ on every driven transition (and equal to the frequency of the mode on every transition coupled to one). That is always possible when the driven and coupled transitions form no closed loop, and with loops when the frequencies around each add up to zero. What remains is
+
+$$H = -\sum_k \delta_k\,|k\rangle\langle k| + i\sum_{\text{drives}}\left(\eta\,|j\rangle\langle i| - \eta^*|i\rangle\langle j|\right),\qquad \delta_k=\Omega_k-h_k ,$$
+
+which is what the subsystem implements. For a Λ atom with its two transitions driven at $\omega_{02}$ and $\omega_{12}$: $\Omega_0=h_0$, $\Omega_2=h_0+\omega_{02}$, $\Omega_1=h_0+\omega_{02}-\omega_{12}$, so $\delta_2$ is the detuning of the first drive from its transition, and $\delta_1$ the two-photon (Raman) detuning.
+
+**A transition** is a pair $(i,j)$ with a value. It stands for $\sigma_{ij}=|i\rangle\langle j|$, which takes level $j$ to level $i$:
+
+| | |
+|---|---|
+| a drive $(i,j,\eta)$ | $H = i(\eta\,\sigma_{ij}^\dagger - \eta^*\sigma_{ij})$, as the drives of Qbit and Mode |
+| a decay $(i,j,\gamma)$ | the jump operator $\sqrt{2\gamma}\,\sigma_{ij}$, from level $j$ to level $i$; with $i=j$ a dephasing of the level |
+| a coupling $(i,j,g)$ to a mode (§6.5) | $H = i(g^*\sigma_{ij}a^\dagger - g\,\sigma_{ij}^\dagger a)$ |
+
+For a qubit these are the drive $(0,1,\eta)$, the loss $(0,1,\gamma_-)$ and the gain $(1,0,\gamma_+)$.
+
+**What is fixed at compile time, and what at run time.**
+- *The number of levels is in the type:* `multilevel::make<N>`, `multilevel::Pars<N>`, `multilevel::expectationValues<N>`. It is what the level scheme is, and it has to be known to the compiler already: the subsystem streams one population for each level (`population0`, `population1`, …), and what is streamed is a tuple of labelled values, whose size is part of its type. It is also the dimension of an axis that can get a compile-time extent (§10): `Qbit` with its 2 and `MultiLevel` with its `N` are the subsystems that this is for.
+- *Which transitions are driven, decay, or couple to a mode, is given at run time,* as lists (`multilevel::Transitions<T>`, a vector of `{i, j, value}`). v2 had them as compile-time lists of types (`Pump<i,j>`, `Decay<i,j>`), so that a pair of levels without a term cost nothing. It still costs nothing: there is one `Lindblad` for each decay in the list, a coupling is applied between the two rows of the state that belong to its pair, and in the atom’s own Hamiltonian, a `MultiDiagonal<1>`, a drive is one element of a diagonal. What the compiler no longer checks is checked by `make`, which throws for a transition that names a level the system doesn’t have, for a drive or a coupling on a single level, and for a negative rate.
+
+**Parameters** (`multilevel::Pars<N>`, with the suffix of the subsystem as for the others):
+
+| Option | Value |
+|---|---|
+| `--deltas` | the detuning of each level, `d0,d1,…`: exactly $N$ numbers |
+| `--etas` | the drives, `(i,j,eta),(i,j,eta)…` |
+| `--gammas` | the decays, `(i,j,gamma),…` |
+| `--init` | the initial amplitude of each level, `c0,c1,…`, which the trajectory normalizes; the default is level 0 |
+| `--picture` | `IP`, `UIP` or `Sch` (§4.5.2) |
+
+A complex value is written as elsewhere, `(re,im)` or a real number: `--etas "(0,2,(6,5)),(1,2,-3)"`. A list without elements is `none`, which is the default. A value that cannot be read as a whole stops the run. In the description of the system that every output file starts with, a transition is `[i,j,value]`.
+
+**Hamiltonian and picture.** `hamiltonian(deltas, drives, decays)` is $H/i$ as a `MultiDiagonal<1>`, with $-z_k$ on its main diagonal, $z_k = -i\delta_k + \sum\gamma$ over the decays that leave level $k$. This is the full $\tfrac12\sum J^\dagger J$ of the jumps, which the quantum-jump algorithm relies on (§4.4.3). `make` passes it through `inPicture` (§4.5.3) and has no picture code of its own: in the interaction picture the propagator takes the detuning and the decay of each level, and since the spectrum of the levels has no regularity, each drive gets a frequency of its own, the difference of its two levels.
+
+`multilevel::sigma(levels, i, j)` is $\sigma_{ij}$ as an operator, `multilevel::level(k, levels)` and `multilevel::init(amplitudes)` are states.
+
+### 6.4 Composite.h — Broadcaster
 
 `Composite.h` lives in `CPPQEDcore/quantumdynamics/`. `Broadcaster<RANK, ra...>` lifts a rank-`|ra|` system descriptor to rank-`RANK` by iterating `sliceRange<retainedAxes>` over the dummy axes. Template parameters `ra...` specify which axes the subsystem occupies in the composite system. This is the key composition primitive for building composite systems from SubSystems.
 
@@ -673,7 +713,7 @@ The axes are checked where the type is named ([#104](https://github.com/WignerQu
 
 Status: used by the reference executable; tested in `tests/unit/testSlicing.cc` and `tests/unit/testComposite.cc`, the latter in a system of three subsystems and for a composite nested in another one, for all five lifted descriptors; and in `tests/physics/testComposites.cc` in the dynamics of systems of up to four subsystems and against Kronecker matrices, with couplings lifted over two axes that are adjacent, apart, or in descending order. A lifted descriptor holds its own copy of the leaf it was made from (an rvalue is moved in; a move-only owner such as `MultiDiagonal` is copied with `copy()`), so it may outlive the leaf and the Broadcaster: a composite can be returned from the function that builds it.
 
-### 6.4 JaynesCummings.h — Cavity-Atom Interaction
+### 6.5 JaynesCummings.h — Cavity-Atom Interaction
 
 Interaction between a cavity mode and a two-level atom: $H_{JC} = i\left(g^* a^\dagger \sigma_- - g\, a \sigma_+\right)$ (the same phase convention as the drive terms of Mode and Qbit).
 
@@ -682,7 +722,14 @@ template <size_t i, size_t j>
 auto hamiltonian(size_t cutoff, dcomp g, const UnaryDiagonalPropagator& exLevels, const UnaryDiagonalPropagator& exMode)
 ```
 
-Template parameters `i`, `j` are the qubit levels coupled at compile time — covering both standard JC and multi-level generalizations without runtime cost.
+Template parameters `i`, `j` are the levels coupled, fixed at compile time: 0 and 1 for a qubit, any pair of levels of a larger system on axis 0.
+
+```cpp
+auto hamiltonian(size_t levels, size_t cutoff, const multilevel::Transitions<dcomp>& couplings,
+                 const UnaryDiagonalPropagator& exLevels, const UnaryDiagonalPropagator& exMode)
+```
+
+The same for several pairs of levels of a multilevel system (§6.3), given at run time as a list of $(i,j,g)$: $H = i\sum\left(g^*\sigma_{ij}a^\dagger - g\,\sigma_{ij}^\dagger a\right)$, which v2 called the multilevel Jaynes–Cummings coupling (`MLJC`). Each pair costs what the coupling of a qubit does, and gets the frequency of its two levels from the propagator of the level system. A list with the single pair $(0,1,g)$ is `hamiltonian<0,1>`. `examples/lambda_qjmc.cc` is a three-level atom in a cavity with such a list as a parameter (`--gs`).
 
 Implementation uses `Placeholder` slicing: `psi(i,_)` extracts the rank-1 cavity slice at qubit level `i`, then applies the mode's operator to it.
 
@@ -695,7 +742,7 @@ The interaction is a `one_time_dependent_functional<2>` — slots directly into 
 - A purely binary `MultiDiagonal` design is noted as an alternative — would require `compose()` in `Hamiltonian.h`
 - Generalizing `Placeholder` slicing beyond `RANK==2` needed for higher-rank composite systems
 
-### 6.5 Particle.h / ParticleCavity.h — Motional Degree of Freedom
+### 6.6 Particle.h / ParticleCavity.h — Motional Degree of Freedom
 
 The motional degree of freedom (MDoF) subsystem was present in C++QED from its earliest versions, originating in PhD work on mobile atoms in cavity fields. It is a distinguishing feature of the framework — competitors rarely provide first-class support for spatially extended quantum systems. Up to 2D motion can be represented as two independent MDoF subsystems. These files are reviewed from v2 and have not yet been migrated to v3.
 
@@ -754,7 +801,7 @@ In v2, `expINKX(particle::Ptr, nK)` detected (via `dynamic_cast<const particle::
 
 The `ParticleAlongCavity` and `ParticleOrthogonalToCavity` interactions migrate to v3 as rank-2 `hamiltonian<2>` functionals built from `Broadcaster`-lifted rank-1 operators. The `isSpecialH_` flag and the `addContribution_v` override both become unnecessary — `MultiDiagonal`'s composition `operator*` handles arbitrary mode function products correctly and generally.
 
-### 6.6 Example: examples/jc_qjmc.cc
+### 6.7 Example: examples/jc_qjmc.cc
 
 A complete, **verified working** highest-level executable (first successfully compiled and run April 2026, when development resumed, on Windows 11 via WSL2/Ubuntu 24.04). Demonstrates the full composition pattern.
 
@@ -859,7 +906,7 @@ The complete list is the [issue tracker](https://github.com/WignerQuantumOptics/
 - `Placeholder` slicing generalization beyond `RANK==2`
 - `InitializeEnsembleFromArrayOnlyArchive` for QJMC — just throws; design question unresolved
 - Schrödinger equation trajectory — not yet implemented (`Schrödinger.h` is a 2023 draft that still includes the removed `QuantumSystemDynamics.h`)
-- **Particle / MDoF subsystem** — v2 files reviewed (§6.5), migration not yet started
+- **Particle / MDoF subsystem** — v2 files reviewed (§6.6), migration not yet started
 
 ### 7.4 Design Improvements Under Consideration
 
@@ -884,8 +931,8 @@ A clean, comprehensive test suite is a prerequisite for both confident developme
 
 - **cppqed-multidiagonal** has its own Catch2 v3 suite: the arrays, the complex helpers, and the operator algebra against dense matrices. Its CI runs it in Debug and Release on GCC and Clang, with sanitizers and with a downstream consumer project.
 - **C++QED** (`tests/`, run by `ctest` and by CI):
-  - `tests/unit/` (target `cppqedTests`, Catch2 v3): the Mode, Qbit and Spin operators against dense matrices; the non-Hermitian Hamiltonians of Mode and Qbit against their jump operators, thermal equilibrium of both along a trajectory, the normalization of the initial state, and the log of the jumps; the `Broadcaster` in a system of three subsystems and nested in another one, and that what it returns owns its leaf; the exact propagator, a term in the interaction picture against $U(-\tau)AU(\tau)$ with dense matrices, the split of a subsystem's Hamiltonian for each picture, and the instant of a quantum jump against its closed formula; the tolerances and the edge cases of the ODE engine, and a driven, damped oscillator followed to 1000 random instants; what the type system refuses, as `static_assert`s on the constraints (the axes of a `Broadcaster`, the rank of every term of a Hamiltonian, the number of indices of a view, the rank of what a trajectory is made from); that the `Pars` objects cannot be copied; that subnormal numbers are flushed to zero from the start of an executable, also in a thread it starts, and that the query tells when they are not; the slice order, and slicing, broadcasting and `partialTrace` of views with an offset of their own; the framework headers compiled into two translation units, which catches non-inline definitions.
-  - `tests/regression/`: `jc_qjmc` against a stored reference trajectory; its continuation from the state file (a killed job resubmitted, a run stopped and continued compared bit for bit with one never stopped, and the cases in which a run must refuse to continue), and the same for `jc_master`; both executables in the interaction picture, its unitary part, the Schrödinger picture and mixed, compared with each other; that an unknown option stops the run; which streaming mode `--dc`, `--Dt` and `--NDt` select; and that the intro of a run says that subnormal numbers are flushed to zero.
+  - `tests/unit/` (target `cppqedTests`, Catch2 v3): the Mode, Qbit and Spin operators against dense matrices; the non-Hermitian Hamiltonians of Mode and Qbit against their jump operators, thermal equilibrium of both along a trajectory, the normalization of the initial state, and the log of the jumps; the `Broadcaster` in a system of three subsystems and nested in another one, and that what it returns owns its leaf; the exact propagator, a term in the interaction picture against $U(-\tau)AU(\tau)$ with dense matrices, the split of a subsystem's Hamiltonian for each picture, and the instant of a quantum jump against its closed formula; the tolerances and the edge cases of the ODE engine, and a driven, damped oscillator followed to 1000 random instants; what the type system refuses, as `static_assert`s on the constraints (the axes of a `Broadcaster`, the rank of every term of a Hamiltonian, the number of indices of a view, the rank of what a trajectory is made from); that the `Pars` objects cannot be copied; the multilevel system: its lists of transitions as parameters (read whole, written back, refused when malformed), its operators and Hamiltonian against dense matrices, the labels of its populations, and what it refuses; that subnormal numbers are flushed to zero from the start of an executable, also in a thread it starts, and that the query tells when they are not; the slice order, and slicing, broadcasting and `partialTrace` of views with an offset of their own; the framework headers compiled into two translation units, which catches non-inline definitions.
+  - `tests/regression/`: `jc_qjmc` against a stored reference trajectory; its continuation from the state file (a killed job resubmitted, a run stopped and continued compared bit for bit with one never stopped, and the cases in which a run must refuse to continue), and the same for `jc_master`; both executables in the interaction picture, its unitary part, the Schrödinger picture and mixed, compared with each other; and the same comparison of the pictures for `lambda_qjmc`; that an unknown option stops the run; which streaming mode `--dc`, `--Dt` and `--NDt` select; and that the intro of a run says that subnormal numbers are flushed to zero.
 
   - `tests/physics/` (in the same binary, tag `[physics]`): physics against analytic results. Trajectories that are deterministic against closed formulas, to 1e-7: a driven, damped mode stays in a coherent state of amplitude $\alpha(t)$; Rabi oscillations of a qubit; the vacuum Rabi oscillation of the Jaynes–Cummings system at $2|g|\sqrt{n+1}$. Ensembles of trajectories against the master equation, to 5 standard errors: a strongly driven, decaying qubit (the regime of the Mollow triplet), a mode going to thermal equilibrium, and Jaynes–Cummings with drive, detunings and losses. The reference (`Physics.h`) integrates the master equation with dense matrices built from the definitions alone, so it shares nothing with the framework's operators, non-Hermitian Hamiltonians or Broadcasters.
 
@@ -895,6 +942,12 @@ A clean, comprehensive test suite is a prerequisite for both confident developme
     - A Hamiltonian that depends on time: a mode with a second drive at another frequency stays coherent, with a closed formula for its amplitude.
     - The linear regime: a weakly driven qubit obeys the equation of a driven, damped oscillator, and the Jaynes–Cummings system far from saturation that of two coupled ones.
     - The reference itself: the dense master equation takes a mode to the Bose–Einstein distribution.
+
+    The multilevel system and its coupling to a mode ([#101](https://github.com/WignerQuantumOptics/cppqed/issues/101)), with a Λ atom (`testLambdaAtom.cc`):
+    - Raman transitions, which v2 had as scripts only: with two drives far from resonance the two ground states are a two-level system with the coupling $\eta_0^*\eta_1/\delta$ and the Rabi frequency $(|\eta_0|^2+|\eta_1|^2)/|\delta|$, to an accuracy that is the population of the excited state and halves when the detuning doubles; and it is `Qbit` with those parameters. With a drive and a mode, $|0,n\rangle$ and $|1,n+1\rangle$ exchange their populations fully at the frequency $2|\eta g|\sqrt{n+1}/|\delta|$.
+    - The dark state $\eta_1|0\rangle-\eta_0|1\rangle$: a trajectory started in it never jumps, and the master equation arrives at it from level 0, as a pure state.
+    - A Λ atom in a driven, lossy cavity, near resonance and with every decay: an ensemble of trajectories to 5 standard errors, and Master to 1e-7, against the dense reference.
+    - As matrices (`testComposites.cc`): four levels alone, and three levels coupled to two modes through lists, the layout of an ion with its motion and a cavity.
 
     The master equation (`testMaster.cc`, §4.4.2) and the Schrödinger equation of closed systems (Rabi oscillations, with the norm conserved) are tested against the same references and formulas.
 
@@ -1012,7 +1065,7 @@ The main framework paper, citing Paper 1 for the `MultiDiagonal` component.
 **Prerequisites before submission** (the path to them is laid out in [`dev/paper/roadmap.md`](https://github.com/WignerQuantumOptics/cppqed/blob/v3/dev/dev/paper/roadmap.md); tracked in milestone M7 and epic [#97](https://github.com/WignerQuantumOptics/cppqed/issues/97)):
 - Paper 1 published (or at least submitted)
 - Fix open implementation gaps (§7.2–7.3)
-- Particle / MDoF subsystem migrated (§6.5, §7.3)
+- Particle / MDoF subsystem migrated (§6.6, §7.3)
 - API documentation
 - Public repository in clean state with build instructions
 - Reproducible benchmark suite
@@ -1088,6 +1141,7 @@ The main framework paper, citing Paper 1 for the `MultiDiagonal` component.
 |---|---|
 | `Mode.h` / `Mode.cc` | Harmonic oscillator: `MultiDiagonal` operators, Kerr nonlinearity, coherent drive, photon loss/gain |
 | `Qbit.h` / `Qbit.cc` | Two-level system: lambda Hamiltonians, its Hamiltonian in a picture with the propagator, spin-½ operators ($\sigma^\pm$ and $\sigma_{x,y,z}/2$) as `MultiDiagonal` |
+| `MultiLevel.h` / `MultiLevel.cc` | A system of $N$ levels ($N$ in the type) with drives and decays between pairs of levels, given at run time as lists of transitions; the populations as expectation values |
 | `Spin.h` / `Spin.cc` | Spin $s$: `splus`, `sminus`, `sx`, `sy`, `sz` as `MultiDiagonal` on the index $m+s$ (the Holstein–Primakoff map onto a mode) |
 | `Particle_.h` / `Particle.cc` | v2 — Motional degree of freedom: `Spatial` grid, `Exact` propagator, `expINKX`/`cosNKX`/`sinNKX`, wavepacket and HO initial conditions; not yet migrated to v3 |
 | `ParsParticle.h` / `ParsParticle.cc` | v2 — Parameter structs for Particle and PumpedParticle |
@@ -1095,13 +1149,16 @@ The main framework paper, citing Paper 1 for the `MultiDiagonal` component.
 ### 9.7 CPPQEDelements / interactions
 | File | Description |
 |---|---|
-| `JaynesCummings.h` | Cavity-atom coupling via `Placeholder` slicing, compile-time level indices `<i,j>` |
+| `JaynesCummings.h` | Cavity-atom coupling via `Placeholder` slicing: between two levels fixed at compile time (`<i,j>`), or between the pairs of levels of a list given at run time |
 | `ParticleCavity_.h` / `ParticleCavity.cc` | v2 — Particle-cavity interactions (`ParticleOrthogonalToCavity`, `ParticleAlongCavity`); not yet migrated to v3 |
 
 ### 9.8 examples
 | File | Description |
 |---|---|
 | `jc_qjmc.cc` | Example highest-level executable (target `jc_qjmc`): QJMC simulation of qubit + mode with JC interaction |
+| `jc_master.cc` | The same system under the master equation |
+| `mode_qjmc.cc` | A single mode as a quantum-jump trajectory: the simplest executable |
+| `lambda_qjmc.cc` | A three-level atom in a cavity: the multilevel system, with its driven, decaying and coupled transitions as lists on the command line |
 
 ---
 

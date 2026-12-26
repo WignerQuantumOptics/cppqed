@@ -10,6 +10,7 @@
 #include "Composite.h"
 #include "JaynesCummings.h"
 #include "Mode.h"
+#include "MultiLevel.h"
 #include "Qbit.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -124,6 +125,17 @@ TEST_CASE("The superoperator of every Lindblad is JρJ† of its jump — #28", 
       const CMatrix J{matrixOfJump<1>({2},l)}, rho{probeMatrix(2)};
       CAPTURE(l.label);
       CHECK(largest(superoperatorOn<1>({2},l,rho)-J*rho*J.adjoint())<1e-13);
+    }
+  }
+
+  SECTION("MultiLevel") {
+    // decays in both directions, two from the same level, and a dephasing
+    const auto [levels,ha,li,ev,ex,descr]=multilevel::make<4>({},{{0,2,{.6,-.3}}},{{0,2,.4},{1,2,.3},{3,1,.25},{2,2,.15},{0,3,.2}},json::object{});
+    REQUIRE(li.size()==5);
+    for (const auto& l : li) {
+      const CMatrix J{matrixOfJump<1>({4},l)}, rho{probeMatrix(4)};
+      CAPTURE(l.label);
+      CHECK(largest(superoperatorOn<1>({4},l,rho)-J*rho*J.adjoint())<1e-13);
     }
   }
 

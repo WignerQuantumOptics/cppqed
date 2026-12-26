@@ -1,410 +1,272 @@
-/// \briefFile{Defines free elements of the \ref multilevelbundle "MultiLevel bundle" }
-// Copyright András Vukics 2006–2023. Distributed under the Boost Software License, Version 1.0. (See accompanying file LICENSE.txt)
-#ifndef   CPPQEDELEMENTS_FREES_MULTILEVEL__H_INCLUDED
-#define   CPPQEDELEMENTS_FREES_MULTILEVEL__H_INCLUDED
-
-#include "ParsMultiLevel.h"
-
-#include "AveragingUtils.h"
-
-#include "ElementAveraged.h"
-#include "ElementLiouvillian.h"
-#include "Free.h"
-#include "FreeExact.h"
-#include "Hamiltonian.h"
-
-#include "primitive.hpp"
-
-/*
-Convention is the following: an (l,m) pair in VP (or VL) below means a sigma_lm=|l><m|
-
-This yields an 
-
-H_elementaryPumping=i*(conj(eta)*sigma-eta*sigmadagger)
-
-term in the Hamiltonian
-
-If a pair (l,m) is in VL, this means a jump with jump operator
-sigma_lm. This means that the rate of the jump is proportional
-to 
-
-<sigmadagger_lm*sigma_lm>=<|m><l|*|l><m|>=<|m><m|>=rho_mm
-
-*/
-
-/// Contains helpers for the \ref multilevelbundle "MultiLevel bundle"
-namespace multilevel {
-
-const std::string keyTitle="MultiLevel";
-
-
-using namespace quantumdynamics::freesystem; using quantumdynamics::NoTime;
-
-
-////////
-//
-// Exact
-//
-////////
-
-/** \todo MultiLevel Exact not fully implemented, cf. the late 'shift' function. Maybe it's easier with something similar to Tridiagonal::freqs_ in Sigma */
-template<int NL>
-class Exact : public quantumdynamics::FreeExact<false>
-{
-public:
-  typedef ComplexPerLevel<NL> L;
-
-  Exact(const L& zIs) : FreeExact<false>(NL), zIs_(zIs) {}
-
-  const L& get_zIs() const {return zIs_;}
-
-private:
-  void updateU(double dtdid) const {
-    boost::transform(zIs_,getDiagonal().begin(),[=](dcomp zI) {return exp(-zI*dtdid);});
-  }
-
-  bool applicableInMaster_v() const {
-    return !boost::accumulate(zIs_.begin(),false,[](bool init, dcomp zI) {return init || hasRealPart(zI);});
-  }
-
-  const L zIs_;
-
-};
-
-
-
-//////////////
-//
-// Hamiltonian
-//
-//////////////
-
-
-template<typename T, int I, int J>
-class DynamicsPair : public cppqedutils::primitive<T>, public tmptools::pair_c<I,J>
-{
-public:
-  using cppqedutils::primitive<T>::primitive;
-
-};
-
-
-/// Class representing an elementary pump/drive term (an \f$\eta_{ij}\f$ \ref multilevelactualHamiltonian "here") with a compile-time pair \f$i,j\f$ and a runtime complex value
-template<int I, int J> using Pump = DynamicsPair<dcomp,I,J>;
-template<int I, int J> using Drive = Pump<I,J>;
-
-
-template<int NL, typename VP>
-class HamiltonianIP 
-  : public quantumdynamics::Hamiltonian<1>,
-    public Exact<NL>
-{
-public:
-  typedef typename Exact<NL>::L L;
-
-  HamiltonianIP(const L& zSchs, const L& zIs, const VP& etas)
-    : Exact<NL>(zIs), zSchs_(zSchs), etas_(etas) {}
-
-private:
-  void addContribution_v(double, const StateVectorLow&, StateVectorLow&, double) const;
-
-
-  const L zSchs_;
-
-  const VP etas_;
-
-};
-
-
-
-template<int NL, typename VP>
-class HamiltonianSch 
-  : public quantumdynamics::HamiltonianTimeDependenceDispatched<1,quantumdynamics::TimeDependence::NO>
-{
-public:
-  typedef ComplexPerLevel<NL> L;
-
-  HamiltonianSch(const L& zSchs, VP etas) : zSchs_(zSchs), etas_(etas) {}
-
-  const L& get_zSchs() const {return zSchs_;}
-
-private:
-  void addContribution_v(NoTime, const StateVectorLow& psi, StateVectorLow& dpsidt) const override
-  {
-    hana::for_each(tmptools::ordinals<NL>,[&](auto ind) {dpsidt(ind)+=-zSchs_(ind)*psi(ind);});
-    for_each(etas_,[&](auto pump) {
-      using P=decltype(pump);
-      typename P::template SanityCheck<0,NL-1>(); // A temporary variable to instantiate the SanityCheck member template
-      dpsidt(P::first )+=conj(pump.get())*psi(P::second);
-      dpsidt(P::second)-=     pump.get() *psi(P::first );
-    });
-  }
-
-  const L zSchs_;
-
-  const VP etas_;
-
-};
-
-
-//////////////
-//
-// Liouvillian
-//
-//////////////
-
-
-/// Class representing an elementary decay term (a \f$\gamma_{ij}\f$ \ref multilevelelements "here") with a compile-time pair \f$i,j\f$ and a runtime real value
-template<int I, int J> using Decay = DynamicsPair<double,I,J>;
-
-
-template<int NL, typename VL, int ORDO>
-class LiouvillianRadiative;
-
-
-// With ORDO=-1, this doesn’t correspond to valid jumps, its function is to store data, fill keyLabels, etc.:
-template<int NL, typename VL>
-class LiouvillianRadiative<NL,VL,-1> : public quantumdynamics::ElementLiouvillian<1, hana::size(VL{})>
-{
-private:
-  typedef quantumdynamics::ElementLiouvillian<1, hana::size(VL{})> Base;
-
-  typedef typename Base::KeyLabels KeyLabels;
-  
-protected:
-  LiouvillianRadiative(VL gammas,
-                       double = 0. ///< dummy to conform with LiouvillianDiffusive
-                      )
-    : Base(keyTitle,[=] {
-        KeyLabels res;
-        hana::for_each(gammas, [&](auto arg) {res.push_back("Jump "+std::to_string(decltype(arg)::second)+" -> "+std::to_string(decltype(arg)::first));});
-        return res;
-      } () /* this double parenthesis syntax is required to actually run the lambda */ ),
-      gammas_(gammas) {}
-  
-  const VL gammas_;
-
-};
-
-
-
-template<int NL, typename VL, int ORDO>
-class LiouvillianRadiative : public LiouvillianRadiative<NL,VL,ORDO-1>
-{
-private:
-  typedef LiouvillianRadiative<NL,VL,ORDO-1> Base;
-  
-protected:
-  using Base::gammas_;
-  
-private:
-  void doActWithJ(NoTime, StateVectorLow& psi, typename Base::template LindbladNo<ORDO>) const override
-  {
-    const auto gamma=gammas_[hana::int_c<ORDO>]; gamma.template SanityCheck<0,NL-1>();
-    dcomp temp(sqrt(2.*gamma.get())*psi(gamma.second));
-    psi=0;
-    psi(gamma.first)=temp;
-  }
-  
-  double rate(NoTime, const LazyDensityOperator& matrix, typename Base::template LindbladNo<ORDO>) const override
-  {
-    const auto gamma=gammas_[hana::int_c<ORDO>];
-    return 2.*gamma.get()*matrix(gamma.second);
-  }
-  
-  void doActWithSuperoperator(NoTime, const DensityOperatorLow& rho, DensityOperatorLow& drhodt, typename Base::template LindbladNo<ORDO>) const override
-  {
-    const auto gamma=gammas_[hana::int_c<ORDO>];
-    drhodt(gamma.first,gamma.first)+=2.*gamma.get()*rho(gamma.second,gamma.second);
-  }
-
-};
-
-
-// Just a convenience layer above ElementLiouvillianDiffusive
-#define BASE_class quantumdynamics::ElementLiouvillianDiffusive<1,LiouvillianRadiative<NL,VL,mpl::size<VL>::value-1>>
-template<int NL, typename VL>
-class LiouvillianDiffusive : public BASE_class
-{
-public:
-  using DiffusionCoeffs=typename BASE_class::DiffusionCoeffs;
-
-protected:
-  LiouvillianDiffusive(VL gammas, double gamma_parallel) : BASE_class(NL,gamma_parallel,gammas) {}
-  
-  LiouvillianDiffusive(VL gammas, const DiffusionCoeffs& gammas_parallel) : BASE_class(NL,gammas_parallel,gammas) {}
-
-#undef BASE_class
-  
-};
-
-
-#define BASE_class std::conditional_t<IS_DIFFUSIVE,LiouvillianDiffusive<NL,VL>,LiouvillianRadiative<NL,VL,mpl::size<VL>::value-1>>
-template<int NL, typename VL, bool IS_DIFFUSIVE>
-class Liouvillian : public BASE_class
-{
-private:
-  typedef BASE_class Base;
-#undef BASE_class
-  
-protected:
-  using Base::Base;
-};
-
-
-} // multilevel
-
-
-////////////////
-//
-// Highest level
-//
-////////////////
-
-
-template<int NL>
-class MultiLevelBase 
-  : public quantumdynamics::Free
-{
-public:
-  typedef std::shared_ptr<const MultiLevelBase> Ptr;
-
-  using quantumdynamics::Free::getParsStream;
-
-  MultiLevelBase(const RealFreqs& realFreqs=RealFreqs(), const ComplexFreqs& complexFreqs=ComplexFreqs())
-    : quantumdynamics::Free(NL,realFreqs,complexFreqs)
-  {
-    getParsStream()<<multilevel::keyTitle<<std::endl;
-  }
-
-  virtual ~MultiLevelBase() {}
-
-};
-
-
-namespace multilevel {
-
-auto elementaryComplexFreqs(quantumdynamics::DynamicsBase::ComplexFreqs& cf, const std::string& label)
-{
-  return [&](auto eta) {cf.push_back({label+std::to_string(decltype(eta)::first)+std::to_string(decltype(eta)::second),eta.get(),1.});} ;
-}
-
-} // multilevel
-
-
-
-/// Implements a free multi-level system with driving and loss \see \ref multilevelbundle
+// Copyright András Vukics 2006–2026. Distributed under the Boost Software License, Version 1.0. (See accompanying file LICENSE.txt)
+/// \file
+/// A system of N levels with drives and decays between pairs of them: an atom or ion of any level scheme
 /**
- * \tparam NL number of levels
- * \tparam VP fusion vector of multilevel::Pump types representing all the pump terms (the sequence of \f$\eta_{ij}\f$s \ref multilevelactualHamiltonian "here") in the system
- * \tparam VL fusion vector of multilevel::Decay types representing all the decays (the sequence of \f$\gamma_{ij}\f$s \ref multilevelelements "here") of the system
+ * In the frame in which its drives don’t depend on time (cf. the Developer Guide), the Hamiltonian is
  *
- * \todo some static sanity checks of `VP` and `VL` in view of `NL` should be done
+ *     H = −Σ_k δ_k |k⟩⟨k| + i Σ_drives ( η |j⟩⟨i| − η* |i⟩⟨j| )
+ *
+ * and each decay is a jump operator √(2γ) |i⟩⟨j|. With two levels this is the qubit of Qbit.h: δ₀ = 0, a drive
+ * (0,1,η), a loss (0,1,γ₋) and a gain (1,0,γ₊).
+ *
+ * - **The number of levels is a compile-time parameter**, `N` of `make`, `Pars` and `expectationValues`: it is what the
+ *   level scheme is, and it is the dimension of an axis that can become a compile-time one (#65). What is streamed
+ *   depends on it already: one population for each level.
+ * - **Which pairs of levels are driven and which decay is given at run time**, as lists of transitions. (v2 had them
+ *   as compile-time lists of types.) A pair that is not in a list costs nothing.
  */
-template<int NL, typename VP, typename VL, bool IS_DIFFUSIVE, typename AveragingType=ReducedDensityOperator<1>>
-class DrivenDissipativeMultiLevelSch 
-  : public multilevel::HamiltonianSch<NL,VP>,
-    public multilevel::Liouvillian<NL,VL,IS_DIFFUSIVE>,
-    public MultiLevelBase<NL>,
-    public AveragingType
-  // The ordering becomes important here
-{
-public:
-  typedef multilevel::ComplexPerLevel<NL> ComplexPerLevel;
-  typedef multilevel::   RealPerLevel<NL>    RealPerLevel;
+#pragma once
 
-  typedef multilevel::HamiltonianSch<NL,VP>              Hamiltonian;
-  typedef multilevel::Liouvillian   <NL,VL,IS_DIFFUSIVE> Liouvillian;
-  typedef MultiLevelBase<NL> Base;
+#include "ExpectationValues.h"
+#include "InteractionPicture.h"
+#include "Liouvillian.h"
 
-  typedef typename Base::Ptr Ptr;
+#include <multidiagonal/MultiDiagonal.h>
 
-  template<typename GPT, typename... AveragingConstructorParameters>
-  DrivenDissipativeMultiLevelSch(const RealPerLevel& deltas, VP etas, VL gammas, const GPT& gamma_parallel, AveragingConstructorParameters&&... a)
-    : Hamiltonian([&] {
-        ComplexPerLevel res(deltas); res*=-1i;
-        hana::for_each(gammas,[&](auto gamma) {res(gamma.second)+=gamma.get();});
-        return res;
-      } (), etas),
-      Liouvillian(gammas,gamma_parallel),
-      Base([this,&gamma_parallel] {
-        quantumdynamics::DynamicsBase::RealFreqs res;
-        for (int i=0; i<NL; i++) if (!hasRealPart(this->get_zSchs()(i))) res.push_back({"delta"+std::to_string(i),-imag(this->get_zSchs()(i)),1.});
-        if constexpr (std::is_same_v<std::decay_t<GPT>,double>) res.push_back({"gamma_parallel",gamma_parallel,1.});
-        else if constexpr (std::is_same_v<std::decay_t<GPT>,typename Liouvillian::DiffusionCoeffs>) {
-          if (gamma_parallel.size()!=NL) throw std::runtime_error("gamma_parallel vector wrong size");
-          for (int i=0; i<NL; i++) res.push_back({"gamma_parallel_"+std::to_string(i),gamma_parallel[i],1.});
-        }
-        return res;
-      } () , [this,&etas] {
-        quantumdynamics::DynamicsBase::ComplexFreqs res;
-        for (int i=0; i<NL; i++) if (hasRealPart(this->get_zSchs()(i))) res.push_back({"(gamma"+std::to_string(i)+",-delta"+std::to_string(i)+")",this->get_zSchs()(i),1.});
-        for_each(etas,multilevel::elementaryComplexFreqs(res,"eta"));
-        return res;        
-      } () ),
-      AveragingType(FWD(a)...)
-  {
-    this->getParsStream()<<"Schroedinger picture.\n";
-  }
+#include "Pars.h"
 
-};
-// VP is a compile-time container of pairs, specifying which transitions are driven. It should model a Boost.Fusion sequence,
-// which stores the pairs for compile-time use and the pump Rabi frequencies for run-time use.
-
+#include <array>
+#include <istream>
+#include <ostream>
+#include <vector>
 
 
 namespace multilevel {
 
-/// Maker function for DrivenDissipativeMultiLevelSch
-template<typename AveragingType, int NL, typename GPT, typename VP, typename VL, typename... AveragingConstructorParameters>
-typename MultiLevelBase<NL>::Ptr
-makeDrivenDissipativeSch(const RealPerLevel<NL>& deltas,
-                   const VP& etas, const VL& gammas,
-                   const GPT& gamma_parallel,
-                   AveragingConstructorParameters&&... a)
+using namespace ::quantumdynamics;
+using MultiDiagonal = ::quantumoperator::MultiDiagonal<1> ;
+
+
+/// A pair of levels with a value that belongs to it: a drive, a decay rate, a coupling
+/**
+ * The pair (i,j) stands for the operator σ_ij = |i⟩⟨j|, which takes level j to level i: a decay (i,j) goes from j to i,
+ * and for a drive or a coupling i is the level that the transition is lowered to (for a qubit, (0,1)).
+ *
+ * As a parameter it is written `(i,j,value)`, a complex value as usual: `(0,2,(6,5))`.
+ */
+template <typename T>
+struct Transition
 {
-  if constexpr (std::is_same_v<std::decay_t<GPT>,RealPerLevel<NL>>) {
-    if (blitz::any(gamma_parallel!=0))
-      return std::make_shared<DrivenDissipativeMultiLevelSch<NL,VP,VL,true ,AveragingType> >(deltas,etas,gammas,
-                                                                                       typename LiouvillianDiffusive<NL,VL>::DiffusionCoeffs{gamma_parallel.begin(),
-                                                                                                                                             gamma_parallel.end()},
-                                                                                       FWD(a)...);
+  size_t i, j;
+  T value;
+
+  friend bool operator==(const Transition&, const Transition&) = default;
+};
+
+/// Transitions as a parameter: `(i,j,value),(i,j,value)…`, or `none`
+template <typename T> using Transitions = std::vector<Transition<T>>;
+
+
+/// A value for each of the N levels. As a parameter: `v0,v1,…`, exactly N of them
+template <typename T, size_t N>
+struct PerLevel : std::array<T,N> {};
+
+
+namespace details {
+
+/// The next character that is not white space, if it is `c`; otherwise the stream fails
+inline std::istream& expect(std::istream& is, char c)
+{
+  char read;
+  if (is>>read && read!=c) is.setstate(std::ios_base::failbit);
+  return is;
+}
+
+/// Whether only white space is left; the stream is at its end afterwards, as the option parser expects of a value read whole
+inline bool exhausted(std::istream& is)
+{
+  if (!is.eof()) is>>std::ws; // at the end already, this would count as a failed read
+  return is.eof();
+}
+
+} // details
+
+
+template <typename T>
+std::istream& operator>>(std::istream& is, Transition<T>& t)
+{
+  long long i=0, j=0; // read as signed: an unsigned one would take −1 for a very large number
+  T value{};
+  details::expect(is,'(') >> i; details::expect(is,',') >> j; details::expect(is,',') >> value; details::expect(is,')');
+  if (is && (i<0 || j<0)) is.setstate(std::ios_base::failbit);
+  if (is) t={size_t(i),size_t(j),value};
+  return is;
+}
+
+template <typename T>
+std::ostream& operator<<(std::ostream& os, const Transition<T>& t) {return os<<'('<<t.i<<','<<t.j<<','<<t.value<<')';}
+
+
+/// Reads the whole of the stream: a parameter is one list
+template <typename T>
+std::istream& operator>>(std::istream& is, Transitions<T>& ts)
+{
+  Transitions<T> res;
+  std::string word;
+  if ((is>>std::ws).peek()=='n') { // none
+    if (is>>word && word!="none") is.setstate(std::ios_base::failbit);
   }
-  else if (gamma_parallel)
-    return std::make_shared<DrivenDissipativeMultiLevelSch<NL,VP,VL,true ,AveragingType> >(deltas,etas,gammas,gamma_parallel,
-                                                                                     FWD(a)...);
-
-  return std::make_shared<DrivenDissipativeMultiLevelSch<NL,VP,VL,false,AveragingType> >(deltas,etas,gammas,0.,FWD(a)...);
+  else for (bool first=true; is && !details::exhausted(is); first=false) {
+    if (!first && is.peek()==',') is.get();
+    Transition<T> t;
+    if (is>>t) res.push_back(t);
+  }
+  if (!is.fail()) {
+    if (details::exhausted(is)) {ts=std::move(res); is.clear(std::ios_base::eofbit);}
+    else is.setstate(std::ios_base::failbit);
+  }
+  return is;
 }
 
-/// \overload
-template<typename AveragingType, int NL, typename VP, typename VL, typename... AveragingConstructorParameters>
-auto
-makeDrivenDissipativeSch(const multilevel::ParsDrivenDissipative<NL,VP,VL>& p, AveragingConstructorParameters&&... a)
+template <typename T>
+std::ostream& operator<<(std::ostream& os, const Transitions<T>& ts)
 {
-  if (blitz::any(p.gamma_parallel_vector!=0)) return makeDrivenDissipativeSch<AveragingType>(p.deltas,p.etas,p.gammas,p.gamma_parallel_vector,a...);
-  return makeDrivenDissipativeSch<AveragingType>(p.deltas,p.etas,p.gammas,p.gamma_parallel,a...);
+  if (ts.empty()) return os<<"none";
+  for (size_t k=0; k<ts.size(); ++k) os<<(k ? "," : "")<<ts[k];
+  return os;
 }
 
-/// \overload
-template<int NL, typename GPT, typename VP, typename VL>
-auto
-makeDrivenDissipativeSch(const RealPerLevel<NL>& deltas, const VP& etas, const VL& gammas, const GPT& gamma_parallel,
-                   const std::string& keyTitle="DrivenDissipativeMultiLevelSch", bool offDiagonals=false)
+
+/// Reads the whole of the stream, which has to hold N values
+template <typename T, size_t N>
+std::istream& operator>>(std::istream& is, PerLevel<T,N>& p)
 {
-  return makeDrivenDissipativeSch<ReducedDensityOperator<1> >(deltas,etas,gammas,gamma_parallel,keyTitle,NL,offDiagonals);
+  PerLevel<T,N> res{};
+  for (size_t k=0; k<N && is; ++k) {
+    if (k) details::expect(is,',');
+    is>>res[k];
+  }
+  if (!is.fail()) {
+    if (details::exhausted(is)) {p=res; is.clear(std::ios_base::eofbit);}
+    else is.setstate(std::ios_base::failbit);
+  }
+  return is;
 }
 
-/// \overload
-template<int NL, typename VP, typename VL>
-auto
-makeDrivenDissipativeSch(const multilevel::ParsDrivenDissipative<NL,VP,VL>& p, const std::string& keyTitle="DrivenDissipativeMultiLevelSch", bool offDiagonals=false)
+template <typename T, size_t N>
+std::ostream& operator<<(std::ostream& os, const PerLevel<T,N>& p)
 {
-  return makeDrivenDissipativeSch<ReducedDensityOperator<1> >(p,keyTitle,NL,offDiagonals);
+  for (size_t k=0; k<N; ++k) os<<(k ? "," : "")<<p[k];
+  return os;
 }
 
+
+/// In the description of a system: [i,j,value]
+template <typename T>
+void tag_invoke(json::value_from_tag, json::value& jv, const Transition<T>& t) {jv=json::array{t.i,t.j,json::value_from(t.value)};}
+
+template <typename T, size_t N>
+void tag_invoke(json::value_from_tag, json::value& jv, const PerLevel<T,N>& p)
+{
+  json::array res;
+  for (const T& v : p) res.push_back(json::value_from(v));
+  jv=std::move(res);
+}
+
+
+/// σ_ij = |i⟩⟨j| in a system of `levels` levels: a single diagonal with a single element
+MultiDiagonal sigma(size_t levels, size_t i, size_t j);
+
+
+/// The non-Hermitian Hamiltonian as H/i: −z_k on level k, and η|j⟩⟨i| − η*|i⟩⟨j| for each drive (i,j,η)
+/** Throws if a drive names a level that doesn’t exist, or the same level twice. */
+MultiDiagonal hamiltonian(const std::vector<dcomp>& z, const Transitions<dcomp>& drives);
+
+/// The same from the detunings and the decays: z_k = −iδ_k + Σ γ of the decays that leave level k
+/**
+ * This is the full ½ΣJ†J of the jump operators, which the integrating quantum-jump algorithm relies on
+ * (d‖ψ‖²/dt = −Σ‖Jψ‖², #32): a decay (i,j,γ) has J†J = 2γ|j⟩⟨j|.
+ */
+MultiDiagonal hamiltonian(const std::vector<double>& deltas, const Transitions<dcomp>& drives, const Transitions<double>& decays);
+
+
+/// The jump √(2γ)|i⟩⟨j| of the decay (i,j,γ) from level j to level i. With i = j it is a dephasing of the level
+Lindblad<1> decay(size_t levels, Transition<double> t);
+
+/// One Lindblad for each decay of nonzero rate. Throws for a level that doesn’t exist, and for a negative rate
+Liouvillian<1> liouvillian(size_t levels, const Transitions<double>& decays);
+
+
+namespace details {
+
+/// "population" followed by the number of the level, as the label of a streamed value
+template <size_t K>
+inline constexpr auto populationLabel = [] {
+  constexpr size_t digits = K<10 ? 1 : K<100 ? 2 : K<1000 ? 3 : 4;
+  static_assert(K<10000);
+  char chars[10+digits+1]{"population"};
+  for (size_t d=0, k=K; d<digits; ++d, k/=10) chars[10+digits-1-d]=char('0'+k%10);
+  return ::cppqedutils::slv_ns::fs<10+digits>{chars};
+} ();
+
+} // details
+
+
+/// The population of each of the N levels
+template <size_t N>
+inline constexpr auto expectationValues = [] (lazy_density_operator<1> auto rho)
+{
+  return [&] <size_t... K> (std::index_sequence<K...>) {
+    return hana::make_tuple( slv<details::populationLabel<K>>(double(_(rho,K)))... );
+  } (std::make_index_sequence<N>{});
+};
+
+
+/// Returns (number of levels, Hamiltonian, Liouvillian, expectation values, exact propagator, description)
+/**
+ * The Hamiltonian is that of `hamiltonian` above, split for the picture (cf. quantumdynamics::inPicture): in the
+ * interaction picture the exact propagator takes the detunings and the decay of each level, and the ODE is left with
+ * the drives; in its unitary part, the detunings. The spectrum of the levels has no regularity, so each drive gets a
+ * frequency of its own.
+ */
+template <size_t N>
+auto make(const PerLevel<double,N>& deltas, const Transitions<dcomp>& drives, const Transitions<double>& decays, json::object descr, Picture picture=Picture::interaction)
+{
+  auto [ha,ex]=inPicture(hamiltonian(std::vector<double>(deltas.begin(),deltas.end()),drives,decays),picture);
+
+  return std::make_tuple( N, std::move(ha), liouvillian(N,decays), expectationValues<N>, std::move(ex), std::move(descr) );
+}
+
+
+template <size_t N>
+struct Pars : ::parameters::JSONizable
+{
+  PerLevel<double,N> deltas;
+  Transitions<dcomp> etas;
+  Transitions<double> gammas;
+  PerLevel<dcomp,N> init;
+  std::string picture;
+
+  /// `defaultPicture` is the default of the option `--picture`: `IP` suits a trajectory, `UIP` the master equation (benchmarks/picture)
+  Pars(popl::OptionParser& op, std::string mod="", std::string defaultPicture="IP")
+  {
+    using namespace ::parameters;
+    PerLevel<dcomp,N> lowest{}; lowest[0]=1.;
+    add(mod,op,tjc,"MultiLevel",
+      _("deltas","detuning of each level: d0,d1,...",PerLevel<double,N>{},deltas),
+      _("etas","drives: (i,j,eta),... for H = i(eta|j><i| - h.c.), or none",Transitions<dcomp>{},etas),
+      _("gammas","decays: (i,j,gamma),... for the jump sqrt(2 gamma)|i><j| from level j to level i, or none",Transitions<double>{},gammas),
+      _("picture","what the exact propagator takes: IP (detunings and decay), UIP (detunings) or Sch (nothing)",defaultPicture,picture),
+      _("init","initial amplitude of each level: c0,c1,... (normalized by the trajectory)",lowest,init,noJSON));
+  }
+
+};
+
+
+template <size_t N>
+auto make(const Pars<N>& p)
+{
+  return make<N>(p.deltas,p.etas,p.gammas,p.jsonize(),parsePicture(p.picture));
+}
+
+
+/// The state with the given amplitudes of the levels, as they are: the trajectories normalize their initial state
+StateVector<1> init(const std::vector<dcomp>& amplitudes);
+
+template <size_t N>
+StateVector<1> init(const Pars<N>& p) {return init(std::vector<dcomp>(p.init.begin(),p.init.end()));}
+
+/// Level k of a system of `levels` levels
+StateVector<1> level(size_t k, size_t levels);
 
 } // multilevel
-
-
-#endif // CPPQEDELEMENTS_FREES_MULTILEVEL__H_INCLUDED

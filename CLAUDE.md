@@ -53,11 +53,11 @@ CPPQEDcore/
   quantumdynamics/    Hamiltonian, Liouvillian, ExactPropagator, InteractionPicture, ExpectationValues,
                       Composite.h (Broadcaster); namespace quantumdynamics
 CPPQEDelements/
-  subsystems/     Mode, Qbit, Spin
-  interactions/   JaynesCummings.h
+  subsystems/     Mode, Qbit, Spin, MultiLevel
+  interactions/   JaynesCummings.h (two levels fixed at compile time, or a list of pairs of levels at run time)
 examples/         jc_qjmc.cc, the reference executable; jc_master.cc, the same system under the master
-                  equation; mode_qjmc.cc, a single mode, the simplest one (CMake builds every *.cc here; a
-                  new one needs CMake to be run again)
+                  equation; mode_qjmc.cc, a single mode, the simplest one; lambda_qjmc.cc, a three-level atom
+                  in a cavity (CMake builds every *.cc here; a new one needs CMake to be run again)
 tests/            unit/ and physics/ (Catch2, one binary), regression/ (CTest, Python 3)
 benchmarks/       picture/: what the interaction picture brings end to end (#91): driver, raw results, tables;
                   bundle.sh and session.sh carry a timing session to a machine without the repository (the
@@ -99,7 +99,9 @@ cmake --build build --target <executable>
   - ODE/streaming modes (template parameters of `run()`)
 
   Don't turn any of these into runtime values. Hilbert-space *dimensions* are runtime
-  (`Extents<R>`) for now.
+  (`Extents<R>`) for now. Where a dimension is what the subsystem is, it is in the type all the same: the 2
+  of Qbit, and the `N` of `multilevel::make<N>`. These are the axes that get compile-time extents with #65
+  (stated by András, 2026-12-26).
 - **Functional, not OO.** Use free functions constrained by concepts, and no base-class
   hierarchies.
   - A SubSystem is not an object. `make(pars)` returns a plain tuple
@@ -192,6 +194,22 @@ cmake --build build --target <executable>
   - With a non-unitary U the trace of ρ is not an invariant of the equation the ODE engine integrates, so
     `maxTraceDeviation` is at the engine's tolerance, not at rounding; and the factors span
     `e^{±2NκΔt}`, so where 2NκΔt could approach 700 use `UIP`.
+- **A multilevel system has its number of levels in the type, and its transitions as lists at run time**
+  (#101, decided 2026-12-26). `multilevel::make<N>`, `Pars<N>`, `expectationValues<N>` (N populations: a
+  streamed tuple has its size in its type); and `Transitions<T>`, a vector of `(i,j,value)`, for the pairs of
+  levels that are driven, that decay, and that couple to a mode. Don't turn the lists into types (v2's
+  `Pump<i,j>`), nor N into a run-time value.
+  - `(i,j)` stands for σ_ij = |i⟩⟨j|, which takes level j to level i. A drive is `H = i(ησ† − η*σ)` (Qbit's and
+    Mode's convention), a decay the jump `√(2γ)σ` from j to i (with i = j a dephasing), a coupling to a mode
+    `H = i(g*σa† − gσ†a)` (`jaynescummings::hamiltonian(levels, cutoff, couplings, exLevels, exMode)`). With
+    two levels all of this is Qbit and its Jaynes–Cummings coupling, which is tested: keep the two in step.
+  - A pair that is not in a list costs nothing: one Lindblad for each decay, a coupling applied between the
+    two rows of its pair. The system's own Hamiltonian is a `MultiDiagonal<1>` that goes through `inPicture`.
+  - What the compiler checked in v2 is checked when the system is made: a level that doesn't exist, a drive
+    or a coupling on one level, a negative rate, each throw.
+  - As a parameter a list is `(i,j,value),(i,j,value)…` or `none`, and a value for each level `v0,v1,…`. Such
+    a parameter is read whole or not at all: its `operator>>` has to leave the stream at its end, or the
+    option parser reads a second value from the rest and refuses both.
 - **LDO abstracts over the state type.** Expectation values take a
   `lazy_density_operator`, so the same functional works for a pure state, a mixed state,
   and an ensemble average.
@@ -267,6 +285,7 @@ cmake --build build --target <executable>
 
 ## Current state and known problems
 
+**The multilevel system works** (#101, 2026-12-26), with its coupling to modes, in every picture and trajectory type.
 **The interaction picture works** (Phase 3, 2026-12-25), for Mode, Qbit and the Jaynes–Cummings coupling, in
 quantum-jump trajectories, the master equation and the Schrödinger equation, and every physics test runs in
 all three pictures. **The master equation works** (Phase 2): verified against the dense reference, closed
@@ -325,7 +344,7 @@ Later or under discussion, so **don't start these unasked**:
   - dense-matrix checks of the subsystem operators
   - `testSlicing.cc`: slice order, and slicing, broadcasting and `partialTrace` of a view
     with an offset of its own
-  - `testDissipation.cc`: the non-Hermitian Hamiltonians of Mode and Qbit against their jumps and rates
+  - `testDissipation.cc`: the non-Hermitian Hamiltonians of Mode, Qbit and MultiLevel against their jumps and rates
     (#32), thermal equilibrium of both along a trajectory run in memory, the normalization of the
     initial state (#38), and that a step ending in a jump returns its log (#41)
   - `testComposite.cc`: every descriptor a Broadcaster lifts, in a system of three subsystems (#35) and
@@ -341,10 +360,13 @@ Later or under discussion, so **don't start these unasked**:
     made from. A new constraint that users can run into gets its assert here.
   - `testInteractionPicture.cc`: the exact propagator forward and backward, alone and lifted; a term in the
     picture against U(−τ) A U(τ) with dense matrices, for a linear and a quadratic spectrum, on one axis and
-    on two; the split of Mode's and Qbit's Hamiltonian in each picture, each part exactly once (#57, #98);
+    on two; the split of Mode's, Qbit's and MultiLevel's Hamiltonian in each picture, each part exactly once (#57, #98);
     and the instant of a jump against −ln(r)/(2κ) (the first random number r from a twin engine), found
     forward only. A new subsystem goes into the test of the split.
   - `testPars.cc`: `Pars` structs can't be copied or moved, and parsing writes into them (#50)
+  - `testMultiLevel.cc`: the lists of transitions as parameters (read whole, written back, through the option
+    parser, into the description; what is malformed is refused), σ_ij and the Hamiltonian against dense
+    matrices, the labels of the populations, and what `make` and the coupling refuse (#101)
   - `testSubnormals.cc`: subnormal numbers are flushed to zero from the start, as results and as operands, also
     in a thread started later; switched off, the arithmetic is that of IEEE 754 and the query tells (#105)
   - `testTrajectory.cc`: a log through an archive and back, bit for bit (#95); the multiples of Dt (#96)
@@ -361,7 +383,9 @@ Later or under discussion, so **don't start these unasked**:
   digits of `--streamSwitch` (#46), and that every jump is logged underway (#41). A refused run is expected
   to exit with code 1 (#102). `pictures.py` runs an executable in the pictures, also mixed among the
   subsystems, and compares what is streamed and the jumps with the Schrödinger picture, to 1e-7; it runs
-  for `jc_qjmc` and `jc_master`. `mode_qjmc_subnormals` (a CTest of its own, without Python) checks that the
+  for `jc_qjmc` and `jc_master`, and with `--system` for another system of two subsystems: `lambda_qjmc`
+  (its `--normTol` set tight: the instant of a jump is searched for to that tolerance, which is otherwise
+  what limits the agreement of the pictures). `mode_qjmc_subnormals` (a CTest of its own, without Python) checks that the
   intro of a run says that subnormal numbers are flushed (#105).
 - Findings ledger: new findings get a GitHub issue; cite `#N` in the test name and the
   commit message. `[!mayfail]` marks a test that documents an open issue, and goes when
@@ -405,8 +429,21 @@ Later or under discussion, so **don't start these unasked**:
   - An ensemble of a mode that only decays, in the interaction picture, where nothing is left to the ODE and
     a step runs far past the next jump: the test of the forward-only search for the jump.
   - The Schrödinger equation: Rabi oscillations of closed systems, with the norm conserved.
-  - Still to come, with the phases they need: cavity Raman with the multilevel system (#101); the two
-    limits of an atom moving in a cavity (#63).
+  - `testLambdaAtom.cc`, the multilevel system and its coupling with a Λ atom (#101):
+    - Raman transitions (#103): two drives far from resonance make the two ground states a two-level system
+      with the Rabi frequency (|η₀|²+|η₁|²)/|δ|, which is Qbit with the drive η₀η₁*/(iδ) and the detuning
+      (|η₀|²−|η₁|²)/δ; a drive and a mode make |0,n⟩ and |1,n+1⟩ one, with the frequency 2|ηg|√(n+1)/|δ|.
+      The elimination of the excited state is good to its population, up to 4ε with ε = (|η₀|²+|η₁|²)/δ²: the
+      bound is 8ε, and the sharp part is that the deviation halves when δ doubles at the same two-level
+      system. The time of such a test goes with 1/ε, so ε is 4e-3.
+    - The dark state η₁|0⟩ − η₀|1⟩: a trajectory started in it never jumps; Master arrives at it, as a pure
+      state, from level 0.
+    - A Λ atom in a driven, lossy cavity near resonance, with every decay and a dephasing: an ensemble, and
+      Master in every picture, against the dense reference.
+    - In `testComposites.cc`: four levels alone as matrices, with two levels Qbit, three levels coupled to
+      two modes through lists (the layout of an ion with its motion and a cavity), and a list of one pair
+      against `hamiltonian<0,1>`. `Physics.h` has `ketBra`, `levelsHamiltonian` and `levelsJumps` for these.
+  - Still to come, with the phase it needs: the two limits of an atom moving in a cavity (#63).
 
 Operators are truncated, so compare against the truncated dense result, never against
 textbook commutators.

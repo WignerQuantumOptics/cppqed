@@ -9,6 +9,7 @@
 #include "Composite.h"
 #include "JaynesCummings.h"
 #include "Mode.h"
+#include "MultiLevel.h"
 #include "Qbit.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -342,5 +343,110 @@ TEST_CASE("Two qubits and two modes, as matrices: four subsystems in mixed pictu
     CAPTURE(pictureName(p[0]),pictureName(p[1]),pictureName(p[2]),pictureName(p[3]));
     checkPicture(extents,ha,ex,{exQ0.spectrum,exM1.spectrum,exQ2.spectrum,exM3.spectrum},master.nonHermitian());
     checkJumps(extents,li,J);
+  }
+}
+
+
+TEST_CASE("MultiLevel as matrices: Hamiltonian and propagator together are −iH − ½ΣJ†J, in every picture; with two levels it is the qubit — #101", "[physics][multilevel][picture]")
+{
+  SECTION("four levels, with drives and decays in both directions and a dephasing") {
+    const multilevel::PerLevel<double,4> deltas{{0.,.7,-1.3,2.1}};
+    const multilevel::Transitions<dcomp> drives{{0,2,{.6,-.3}},{3,1,{-.2,.9}},{1,2,{.4,.1}}};
+    const multilevel::Transitions<double> decays{{0,2,.4},{1,2,.3},{3,1,.25},{2,2,.15},{0,3,.2}};
+
+    const std::vector<CMatrix> J{levelsJumps(4,decays)};
+    const MasterEquation master{levelsHamiltonian({deltas.begin(),deltas.end()},drives),J};
+
+    for (Picture picture : pictures) {
+      const auto [levels,ha,li,ev,ex,descr]=multilevel::make<4>(deltas,drives,decays,json::object{},picture);
+      CAPTURE(pictureName(picture));
+      CHECK(levels==4);
+      CHECK(ex.spectrum.empty()==(picture==Picture::schrödinger));
+      checkPicture<1>({4},ha,ex,{ex.spectrum},master.nonHermitian());
+      checkJumps<1>({4},li,J);
+    }
+  }
+
+  SECTION("two levels: the Hamiltonian, the propagator and the jumps of Qbit") {
+    const double delta=.8, gamma_m=.4, gamma_p=.05;
+    const dcomp eta{.3,.2};
+
+    for (Picture picture : pictures) {
+      const auto [dimQ,haQ,liQ,evQ,exQ,descrQ]=qbit::make(delta,eta,gamma_m,gamma_p,json::object{},picture);
+      const auto [dimL,haL,liL,evL,exL,descrL]=multilevel::make<2>({{0.,delta}},{{0,1,eta}},{{0,1,gamma_m},{1,0,gamma_p}},json::object{},picture);
+
+      CAPTURE(pictureName(picture));
+      REQUIRE(exL.spectrum.size()==exQ.spectrum.size());
+      for (size_t k=0; k<exQ.spectrum.size(); ++k) CHECK(std::abs(exL.spectrum[k]-exQ.spectrum[k])<1e-14);
+      for (double tau : {0.,.3,-.2}) CHECK(largest(matrixOfHamiltonian<1>({2},haL,tau)-matrixOfHamiltonian<1>({2},haQ,tau))<1e-14);
+      REQUIRE(liL.size()==liQ.size());
+      for (size_t k=0; k<liQ.size(); ++k) CHECK(largest(matrixOfJump<1>({2},liL[k])-matrixOfJump<1>({2},liQ[k]))<1e-14);
+    }
+  }
+}
+
+
+TEST_CASE("A three-level system coupled to two modes through lists of pairs of levels, as matrices, in every picture — #101", "[physics][composite][multilevel][jaynescummings][picture]")
+{
+  // The layout of an ion with its motion and a cavity: the levels on axis 0, a mode on axis 1 and one on axis 2, each
+  // coupled to two transitions. The couplings are lifted over the axes 0 and 1, and 0 and 2.
+  const size_t cutoffB=4, cutoffC=3;
+  const multilevel::PerLevel<double,3> deltas{{0.,.9,-1.7}};
+  const multilevel::Transitions<dcomp> drives{{0,2,{.6,-.3}}}, gB{{0,2,{.9,-.4}},{1,2,{-.3,1.1}}}, gC{{1,2,{.5,.7}},{0,1,{-.8,.2}}};
+  const multilevel::Transitions<double> decays{{0,2,.4},{1,2,.3},{0,1,.1}};
+
+  const std::vector<size_t> dims{3,cutoffB,cutoffC};
+  const Extents<3> extents{3,cutoffB,cutoffC};
+  const CMatrix b{onAxis(dims,1,lowering(cutoffB))}, c{onAxis(dims,2,lowering(cutoffC))};
+
+  CMatrix H{onAxis(dims,0,levelsHamiltonian({deltas.begin(),deltas.end()},drives))+ladderHamiltonian(b,1.3,{.4,.1})+ladderHamiltonian(c,-.9,{-.2,.6})};
+  for (const auto& [i,j,g] : gB) H+=coupling(onAxis(dims,0,ketBra(3,i,j)),b,g);
+  for (const auto& [i,j,g] : gC) H+=coupling(onAxis(dims,0,ketBra(3,i,j)),c,g);
+
+  std::vector<CMatrix> J;
+  for (const CMatrix& j : levelsJumps(3,decays)) J.push_back(onAxis(dims,0,j));
+  J.insert(J.end(),{std::sqrt(2*.5*1.2)*b,std::sqrt(2*.5*.2)*b.adjoint(),std::sqrt(2*.8)*c});
+
+  const MasterEquation master{H,J};
+
+  // the levels in each picture, the modes together in each
+  for (Picture pictureL : pictures) for (Picture pictureM : pictures) {
+    const auto [dimL,haL,liL,evL,exL,descrL]=multilevel::make<3>(deltas,drives,decays,json::object{},pictureL);
+    const auto [dimB,haB,liB,evB,exB,descrB]=mode::make(cutoffB,1.3,0.,dcomp{.4,.1},.5,.2,json::object{},pictureM);
+    const auto [dimC,haC,liC,evC,exC,descrC]=mode::make(cutoffC,-.9,0.,dcomp{-.2,.6},.8,0.,json::object{},pictureM);
+
+    Broadcaster<3,0> bL{extents};
+    Broadcaster<3,1> bB{extents};
+    Broadcaster<3,2> bC{extents};
+    Broadcaster<3,0,1> bLB{extents};
+    Broadcaster<3,0,2> bLC{extents};
+
+    const auto ha{hana::make_tuple(bL(haL),bB(haB),bC(haC),
+                                   bLB(jaynescummings::hamiltonian(3,cutoffB,gB,exL,exB)),
+                                   bLC(jaynescummings::hamiltonian(3,cutoffC,gC,exL,exC)))};
+    const auto ex{hana::make_tuple(bL(exL),bB(exB),bC(exC))};
+    auto li{bL(liL)}; append(li,bB(liB)); append(li,bC(liC));
+
+    CAPTURE(pictureName(pictureL),pictureName(pictureM));
+    checkPicture(extents,ha,ex,{exL.spectrum,exB.spectrum,exC.spectrum},master.nonHermitian());
+    checkJumps(extents,li,J);
+  }
+}
+
+
+TEST_CASE("The coupling of a list with one pair of levels is the Jaynes–Cummings coupling of that pair — #101", "[physics][multilevel][jaynescummings][picture]")
+{
+  const size_t cutoff=5;
+  const dcomp g{1.2,.5};
+  const Extents<2> extents{2,cutoff};
+
+  for (Picture picture : pictures) {
+    const auto [dimQ,haQ,liQ,evQ,exQ,descrQ]=qbit::make(.8,dcomp{.3,.2},.4,.05,json::object{},picture);
+    const auto [dimM,haM,liM,evM,exM,descrM]=mode::make(cutoff,-.6,.3,dcomp{.6,-.4},.5,.15,json::object{},picture);
+
+    CAPTURE(pictureName(picture));
+    for (double tau : {0.,.3,-.2})
+      CHECK(largest(matrixOfHamiltonian(extents,jaynescummings::hamiltonian(2,cutoff,{{0,1,g}},exQ,exM),tau)
+                    -matrixOfHamiltonian(extents,jaynescummings::hamiltonian<0,1>(cutoff,g,exQ,exM),tau))<1e-14);
   }
 }

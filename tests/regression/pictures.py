@@ -3,12 +3,17 @@
 """The picture must not show in the results (#57, #98, #30).
 
 usage: pictures.py EXECUTABLE [OPTION VALUE]...
+       pictures.py EXECUTABLE --system 'OPTION VALUE ...' MOD:NAME MOD:NAME [OPTION VALUE]...
 
-Runs the Jaynes-Cummings system in the interaction picture (IP), in its unitary part (UIP), in the Schrödinger picture
-(Sch), and with the qubit and the mode in different ones, and compares what is streamed, and the jumps if there are
+Runs a system of two subsystems in the interaction picture (IP), in its unitary part (UIP), in the Schrödinger picture
+(Sch), and with the two subsystems in different ones, and compares what is streamed, and the jumps if there are
 any (a trajectory; the master equation has none), with the run in the Schrödinger picture. The runs differ in what the
 exact propagators take and what is left to the ODE engine, so they agree to the tolerance of the engine, which is set
-tight here. The options replace those of the system below.
+tight here.
+
+The system is the Jaynes-Cummings one below, of whose options the given ones are replaced. With --system it is another
+one: its options, and for each of its two subsystems the suffix of its options and its name in the description of the
+system (for a three-level atom in a cavity: a:atom m:mode).
 
 Also: the picture is recorded in the description of the system, and a picture that doesn't exist stops the run.
 """
@@ -19,13 +24,20 @@ import sys
 
 SYSTEM = ('--etam 2 --kappam 1 --deltam -5 --deltaq -8 --g 1 --gamma_mq 1 --cutoffm 20 --initq (0.4,0.3) '
           '--dc 0 --Dt 0.25 --T 4 --epsRel 1e-10 --epsAbs 1e-13 --precision 12').split()
+SUBSYSTEMS = [('q', 'qubit'), ('m', 'mode')]  # the suffix of the options of each subsystem, and its name in the description
 TOLERANCE = 1e-7
 
 PICTURES = [('IP', 'IP'), ('UIP', 'UIP'), ('IP', 'Sch'), ('Sch', 'UIP')]
 
 
-def run(executable, qubit, mode):
-    return subprocess.run([executable, *SYSTEM, '--pictureq', qubit, '--picturem', mode], capture_output=True, text=True)
+def run(executable, first, second):
+    return subprocess.run([executable, *SYSTEM, '--picture' + SUBSYSTEMS[0][0], first, '--picture' + SUBSYSTEMS[1][0], second],
+                          capture_output=True, text=True)
+
+
+def recorded(intro):
+    """The pictures of the two subsystems as the description of the system has them."""
+    return tuple(intro['system'][name]['picture'] for _, name in SUBSYSTEMS)
 
 
 def numbers(line):
@@ -49,8 +61,12 @@ def parse(output):
 
 
 def main():
-    executable = sys.argv[1]
-    for option, value in zip(sys.argv[2::2], sys.argv[3::2]):
+    executable, args = sys.argv[1], sys.argv[2:]
+    if args and args[0] == '--system':
+        SYSTEM[:] = args[1].split()
+        SUBSYSTEMS[:] = [tuple(a.split(':')) for a in args[2:4]]
+        args = args[4:]
+    for option, value in zip(args[::2], args[1::2]):
         SYSTEM[SYSTEM.index(option) + 1] = value
 
     errors = []
@@ -62,17 +78,17 @@ def main():
     reference, intro, outro = parse(result.stdout)
     jumps = outro.get('QJMC', {}).get('Jump trajectory')
     steps = {('Sch', 'Sch'): outro['ODE_Engine']['nSteps']}
-    if intro['system']['qubit']['picture'] != 'Sch' or intro['system']['mode']['picture'] != 'Sch':
+    if recorded(intro) != ('Sch', 'Sch'):
         errors.append('the picture is not recorded in the description of the system')
 
-    for qubit, mode in PICTURES:
+    for qubit, mode in PICTURES:  # the first subsystem and the second: for Jaynes-Cummings, the qubit and the mode
         result = run(executable, qubit, mode)
         if result.returncode:
             errors.append(f'{qubit}/{mode}: the run failed:\n{result.stderr}')
             continue
         data, intro, outro = parse(result.stdout)
         steps[(qubit, mode)] = outro['ODE_Engine']['nSteps']
-        if (intro['system']['qubit']['picture'], intro['system']['mode']['picture']) != (qubit, mode):
+        if recorded(intro) != (qubit, mode):
             errors.append(f'{qubit}/{mode}: the picture is not recorded in the description of the system')
         if len(data) != len(reference):
             errors.append(f'{qubit}/{mode}: {len(data)} data lines, {len(reference)} in the Schrödinger picture')

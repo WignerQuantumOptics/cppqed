@@ -67,11 +67,15 @@ CPPQEDcore/
 CPPQEDelements/
   subsystems/Mode.{h,cc}        Harmonic oscillator (Kerr, drive, decay)
   subsystems/Qbit.{h,cc}        Two-level system
+  subsystems/MultiLevel.{h,cc}  N levels with drives and decays between pairs of them (an atom or ion of any level scheme)
   subsystems/Spin.{h,cc}        Spin operators
-  interactions/JaynesCummings.h Cavity–atom coupling
+  interactions/JaynesCummings.h Cavity–atom coupling, of two levels or of a list of pairs of levels
 
 examples/
   jc_qjmc.cc                    Jaynes-Cummings QJMC example executable
+  jc_master.cc                  The same under the master equation
+  mode_qjmc.cc                  A single mode
+  lambda_qjmc.cc                A three-level atom in a cavity
 
 tests/                          Unit tests and physics tests (Catch2), regression tests of jc_qjmc
 ```
@@ -204,7 +208,7 @@ Two papers are in preparation for *SciPost Physics Codebases*:
 
 ## Status
 
-C++QED v3 is under active development. The Jaynes-Cummings example runs as a quantum-jump trajectory (`jc_qjmc`) and under the master equation (`jc_master`). CI checks the trajectory against a stored reference, and both against analytic results and against each other. Both run in the interaction picture or in the Schrödinger picture, with the same results. Not working yet: ensembles within one process, and autostopping. v2's stepwise QJMC algorithm is not ported. Open items are tracked in the [issue tracker](https://github.com/WignerQuantumOptics/cppqed/issues) and described in the [Developer Guide](https://wignerquantumoptics.github.io/cppqed/) (§7).
+C++QED v3 is under active development. The Jaynes-Cummings example runs as a quantum-jump trajectory (`jc_qjmc`) and under the master equation (`jc_master`). CI checks the trajectory against a stored reference, and both against analytic results and against each other. Both run in the interaction picture or in the Schrödinger picture, with the same results. A multilevel atom, whose driven, decaying and cavity-coupled transitions are given on the command line, runs with a cavity (`lambda_qjmc`), and is checked against Raman transitions, the dark state and the master equation. Not working yet: the motional degree of freedom, ensembles within one process, and autostopping. v2's stepwise QJMC algorithm is not ported. Open items are tracked in the [issue tracker](https://github.com/WignerQuantumOptics/cppqed/issues) and described in the [Developer Guide](https://wignerquantumoptics.github.io/cppqed/) (§7).
 
 ---
 

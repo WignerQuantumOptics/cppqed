@@ -10,8 +10,9 @@ is being finalized.
 - Tracker: milestones M1–M6 as before, plus **M7 paper**; the paper's epic is #97.
 
 **Status, 2026-12-26:** Phase 0 is decided, and Phases 1, 2 (the master equation) and 3 (the interaction
-picture) are done. Phases 4 (ensembles and autostop) and 5 (the motional degree of freedom) are next; 5 is on
-the longest chain.
+picture) are done. So is the multilevel system (#101), the one port that the example of the main text waited
+for. Phase 5 (the motional degree of freedom) is next, then Phase 4 (ensembles and autostop): the order is
+András's, of 2026-12-26.
 
 There are no dates here. The order and the dependencies are fixed below; the pace is András's to set
 (the organization's *Target date* issue field can carry dates once he does).
@@ -104,8 +105,9 @@ closed.
 - **D3. Three example applications** (#99), the first in the main text, the other two in an appendix:
   1. a moving multilevel ion in a trap, coupled to a cavity, in detail. It is the most interesting one, and
      the one relevant to experimentalists (v2's ⁴⁰Ca⁺ script: eight levels, a phonon mode for the harmonic
-     motion, and a cavity mode). It needs the multilevel system and its coupling ported from v2 (#101), which
-     was on no milestone, and three subsystems (#35, #36);
+     motion, and a cavity mode). It needs the multilevel system and its coupling ported from v2 (#101, done
+     2026-12-26), and three subsystems (#35, #36). The motion is a mode: this example doesn't need the
+     motional degree of freedom of D2;
   2. appendix: the photon-blockade breakdown of the driven Jaynes–Cummings model (single trajectories, an
      ensemble, the master equation at a small cutoff, a parameter sweep as a job array);
   3. appendix: a cavity with moving atoms.
@@ -228,7 +230,9 @@ cavity.
    frameworks of D4. The trajectory cases can start after Phase 1, Master after Phase 2, the picture after
    Phase 3.
 3. The three example applications of D3, with the scripts for their figures (#99). The ion, which the main
-   text presents, needs the multilevel system first (#101).
+   text presents, has its multilevel system since 2026-12-26 (#101): the number of levels in the type, and
+   the driven, decaying and mode-coupled transitions as lists given at run time. `examples/lambda_qjmc.cc`, a
+   three-level atom in a cavity, is the first executable with it.
 
 ✔ Every number and figure of the manuscript is generated from results in the repository.
 
@@ -274,8 +278,8 @@ the code.
 
 - **The motional degree of freedom is the long pole.** It is decided to be in (D2), so a slip there moves the
   submission.
-- **D3 and D4 widen the path.** The example of the main text, the ion, brings the multilevel system (#101),
-  which was on no milestone, so that port is now on the way to the submission, and a third framework to benchmark against means a third set of equivalent models to set up
+- **D3 and D4 widen the path.** The example of the main text, the ion, brought the multilevel system (#101,
+  done 2026-12-26), and a third framework to benchmark against means a third set of equivalent models to set up
   and check.
 - **The framework benchmarks may not flatter.** Paper 1 found the format "not a large speed-up for every
   application". If the comparison with QuTiP and QuantumOptics.jl is close, the case rests on the workflow:
