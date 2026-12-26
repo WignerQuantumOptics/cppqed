@@ -382,7 +382,7 @@ Implements single quantum-jump Monte Carlo trajectories. Templated on `qjmc::Alg
 
 For parallel QJMC ensemble simulations, `std::mt19937` is **not recommended** — Mersenne Twister is designed for a single sequential stream, and seeding multiple instances with nearby seeds (e.g. `seed+i`) does not guarantee statistical independence between trajectories. Correlated random sequences can introduce systematic bias in ensemble averages.
 
-The correct choice is **`pcg64`** (Permuted Congruential Generator), which supports provably independent parallel streams via a stream parameter. `randomutils::EngineWithParameters<pcg64>` encapsulates this: each trajectory gets its own stream ordinal, `randomutils::streamOrdinal(prngStream, nTraj, i)` (§3.5). `Xoshiro256PlusPlus` is fetched and can be serialized, but it has no `Pars` specialization and no (seed, stream) constructor (its streams come from `jump()`), so it cannot be the engine of a trajectory as it is.
+The correct choice is **`pcg64`** (Permuted Congruential Generator), which supports provably independent parallel streams via a stream parameter. `randomutils::EngineWithParameters<pcg64>` encapsulates this: each trajectory gets its own stream ordinal, `randomutils::streamOrdinal(prngStream, nTraj, i)` (§3.5). `Xoshiro256PlusPlus` is fetched and can be serialized, but it has no `Pars` specialization and no (seed, stream) constructor (its streams come from `jump()`), so it cannot be the engine of a trajectory as it is ([#109](https://github.com/WignerQuantumOptics/cppqed/issues/109)).
 
 `std::mt19937` has no `Pars` specialization in `Random.h` — `pcg64` is the intended production engine.
 

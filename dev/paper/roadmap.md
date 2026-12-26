@@ -222,7 +222,7 @@ Done 2026-12-26.
   value passes through twice a period; the whole window is compared instead.
 - `run()` takes one observer or none; without one the parameters decide on autostop.
 - Not ported: the histogram of the jumps of an ensemble (the outro has the jumps of every trajectory). Left
-  for later: Xoshiro256++ as the engine of a trajectory, and time averaging along a trajectory (#82), which
+  for later: Xoshiro256++ as the engine of a trajectory (#109), and time averaging along a trajectory (#82), which
   would be an observer that also streams (#66).
 - **For the paper:** the convergence of an ensemble to the master equation with 1/√N can now be run in one
   process (the convergence test among the dependencies above waited for this).

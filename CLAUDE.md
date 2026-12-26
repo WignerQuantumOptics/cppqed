@@ -294,7 +294,8 @@ cmake --build build --target <executable>
     the stream `p·nTraj + i` (`randomutils::streamOrdinal`). Runs with different p and the same `nTraj` share none, so
     the tasks of a job array are numbered one after the other, with ensembles as with single trajectories; a single
     trajectory is an ensemble of one. Don't construct an engine of a trajectory from anything else.
-  - Xoshiro256++ cannot be the engine of a trajectory: its streams come from `jump()`, not from a constructor argument.
+  - Xoshiro256++ cannot be the engine of a trajectory: its streams come from `jump()`, not from a constructor
+    argument (#109).
 - **An ensemble in one process** (`--nTraj`, #59, 2026-12-26) is trajectories evolved one after the other, with a
   function that says what to stream of them (`trajectory::Ensemble<Single,TDP_Calculator>`).
   - Averaging is one free function, `addToAverage(trajectory, result, weight)`: a quantum-jump trajectory adds
