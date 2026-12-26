@@ -18,7 +18,7 @@ usage: run.py OUT --build BUILD_DIR [--drivers FILE.json] [--suite full|smoke] [
                 those of --drivers; --systems: of cases.suite
   --core        the core that every measured process is pinned to
   --rounds      processes per timing, whose median is taken (default 3)
-  --time-limit  seconds that a single solution may take (default 3600); see below
+  --time-limit  seconds that a single solution may take (default 1800); see below
   --collect     only put the results of the units together into OUT/results.json
   --models-only no session: every system of the suite, at the sizes where operators are compared, against the model that
                 the other frameworks are given, with the reference driver. Seconds; the exit code is 1 if a model
@@ -35,17 +35,20 @@ What is measured, for each system of cases.suite at each of its sizes:
    - a ladder of tolerances of its ODE integrator, and for every run of it the error against the reference: a closed
      formula where there is one, otherwise C++QED in the Schrödinger picture at the tightest tolerance. The error is
      the largest deviation of an observable at an instant of output, relative to the largest size that the
-     observable takes if that is above 1;
+     observable takes if that is above 1. The ladder goes from the loosest tolerance on, and ends when two runs in
+     a row are within a tenth of the tightest accuracy: the tolerances beyond are the expensive ones, and not needed.
+     A ladder is one process of the framework;
    - for each accuracy of ACCURACIES, the loosest tolerance of the ladder whose run is within it, timed with
-     --rounds processes.
+     --rounds processes, each of which solves at the tolerances of all the accuracies.
 
 3. Quantum-jump trajectories, on the sizes of the state vector. A trajectory has no reference to be accurate against
    (a small difference decides which jump comes next), so the tolerance of each framework is calibrated on what a
    trajectory integrates between two jumps: the Schrödinger equation with the non-Hermitian Hamiltonian ("nojump"),
    from a state that a trajectory reached, over a time in which the norm decays about as far as it does between
-   jumps. The ladder and the choice of the tolerance are as for the master equation. Then TRAJECTORIES of them are
-   run with that tolerance, and the same accuracy for the instant of a jump where the framework has a parameter
-   for it; the time is that of a trajectory on average.
+   jumps. The ladder and the choice of the tolerance are as for the master equation. Then trajectories are run with
+   that tolerance, and the same accuracy for the instant of a jump where the framework has a parameter for it:
+   TRAJECTORIES of them, more where they are cheap, fewer where the time limit doesn't allow as many. The time is
+   that of a trajectory on average.
    - The averages of the trajectories are compared with the master equation where that was solved, and with the
      averages of C++QED's trajectories elsewhere, in units of the standard error.
    - A driven mode stays in a coherent state whatever the jumps, so there a single trajectory has a closed formula
@@ -53,6 +56,10 @@ What is measured, for each system of cases.suite at each of its sizes:
 
 A solution that takes longer than --time-limit ends its ladder: the tighter tolerances are left out, and so are the
 larger sizes of that framework and configuration for that kind of problem.
+
+The order: the models of every system first; then the systems in turn at their smallest size, at the next one, and so
+on. So a session that is stopped early has every system up to some size, and `run.py OUT --collect` with report.py
+gives its tables at any time.
 """
 import json
 import math
@@ -75,8 +82,10 @@ PYREF_LADDER = [1e-4, 1e-6, 1e-8, 1e-10]  # the reference driver is slow, and is
 INTERVALS = 10                           # the observables are compared at this many instants after the start
 CHECK_DIMENSION = 1500                   # up to this dimension the operators are compared as matrices
 PYREF_DIMENSION = {'master': 24, 'nojump': 200, 'trajectories': 80}  # what plain Python can do in reasonable time
-TRAJECTORIES = 64                        # of a framework at a size, if the time limit allows
-FEWEST_TRAJECTORIES = 8
+TRAJECTORIES = 64                        # of a framework at a size, if the time limit allows; fewer than
+FEWEST_TRAJECTORIES = 8                  # this many are not run at all
+MOST_TRAJECTORIES = 1024                 # where they are cheap there are more of them, up to this many,
+ENSEMBLE_SECONDS = 120.                  # as long as they take no longer than this together (in a smoke session, a sixth)
 REFERENCE_TOLERANCE = (1e-13, 1e-19)
 
 # relative to the relative tolerance, the absolute one is where each framework has it by default
@@ -95,8 +104,10 @@ CONFIGURATIONS = {
               {'name': 'tsit5', 'method': 'tsit5', 'format': 'csr'},
               {'name': 'vern7-dia', 'method': 'vern7', 'format': 'dia'},
               {'name': 'vern7-matrix', 'method': 'vern7', 'format': 'csr', 'matrix_form': True, 'problems': ['master']}],
+    # lazy: for the master equation with the adjoints that QuantumOptics.jl makes itself; lazy-adjoints: with those given to it
     'quantumoptics': [{'name': 'sparse', 'operators': 'sparse'},
-                      {'name': 'lazy', 'operators': 'lazy', 'min_subsystems': 2}],
+                      {'name': 'lazy', 'operators': 'lazy', 'min_subsystems': 2},
+                      {'name': 'lazy-adjoints', 'operators': 'lazy', 'adjoints': 'sparse', 'min_subsystems': 2, 'problems': ['master']}],
     # no trajectories; and the Solver takes its operators as dense arrays, which bounds the dimension
     'qiskit-dynamics': [{'name': 'numpy', 'method': 'DOP853', 'problems': ['master', 'nojump'], 'max_dimension': 4096},
                         {'name': 'numpy-frame', 'method': 'DOP853', 'frame': True, 'problems': ['master', 'nojump'], 'max_dimension': 4096},
@@ -154,8 +165,14 @@ class Session:
         self.runner = ['taskset', '-c', str(core)] if core is not None else []
         # one thread everywhere: the comparison is of single cores
         self.environment = dict(os.environ, OMP_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1', MKL_NUM_THREADS='1', NUMEXPR_NUM_THREADS='1',
-                                VECLIB_MAXIMUM_THREADS='1', JULIA_NUM_THREADS='1', JAX_PLATFORMS='cpu',
-                                XLA_FLAGS='--xla_cpu_multi_thread_eigen=false intra_op_parallelism_threads=1')
+                                VECLIB_MAXIMUM_THREADS='1', JULIA_NUM_THREADS='1', JAX_PLATFORMS='cpu', NPROC='1',
+                                XLA_FLAGS='--xla_cpu_multi_thread_eigen=false')
+        # the drivers run with the library path that session.sh found, without that of C++QED's toolchain
+        self.driver_environment = dict(self.environment)
+        if (original := os.environ.get('SESSION_ORIGINAL_LD_LIBRARY_PATH')) is not None:
+            self.driver_environment.pop('LD_LIBRARY_PATH', None)
+            if original:
+                self.driver_environment['LD_LIBRARY_PATH'] = original
         self.over = {}  # (framework, configuration, problem, system) -> the size from which on it is left out, and why
 
     def path(self, case, *names):
@@ -216,11 +233,13 @@ class Session:
             stats['max_trace_deviation'] = outro['Master']['maxTraceDeviation']
         return {'seconds': seconds, 'values': values, 'stats': stats}
 
-    def cppqed_runs(self, case, evol, picture, T, runs, extra=()):
-        """What a driver does with a job, for C++QED: a process for each run and repeat."""
+    def cppqed_runs(self, case, evol, picture, T, runs, extra=(), enough=None):
+        """What a driver does with a job, for C++QED: a process for each run and repeat. enough(result) -> whether to leave the remaining runs."""
         result = {'framework': 'cppqed', 'problem': evol, 'runs': [], 'finished': True}
         over = None
         for run in runs:
+            if enough is not None and enough(result):
+                break
             entry = {'rtol': run['rtol'], 'atol': run['atol']}
             if over is not None:
                 result['runs'].append({**entry, 'skipped': f'a run before this took {over:.0f} s, over the limit of {self.time_limit:.0f} s'})
@@ -249,7 +268,7 @@ class Session:
             one = self.cppqed(case, 'qjmc', picture, T, INTERVALS, run['rtol'], run['atol'],
                               ['--prngStream', seed, '--normTol', repr(run['norm_tol'])], timeout=4 * self.time_limit)
             if 'error' in one:
-                return {'rtol': run['rtol'], 'atol': run['atol'], 'error': one['error']}
+                return {'rtol': run['rtol'], 'atol': run['atol'], 'error': one['error'], **({'over_limit': True} if one.get('over_limit') else {})}
             rows.append(one['values'])
             jumps.append(one['stats']['jumps'])
             seconds.append(one['seconds'])
@@ -262,25 +281,32 @@ class Session:
 
     # ── the other frameworks ──────────────────────────────────────────────────────────────────────────────────────────
 
-    def driver(self, case, framework, configuration, problem, T, runs, tag, psi0=None, operators=None, intervals=INTERVALS):
-        """A job for a driver, and its result. A driver that fails or is stopped leaves the runs it had done."""
+    def driver(self, case, framework, configuration, problem, T, runs, tag, psi0=None, operators=None, intervals=INTERVALS, enough=None):
+        """A job for a driver, and its result. A driver that fails or is stopped leaves the runs it had done.
+
+        enough(result so far) -> whether the remaining runs can be left: the driver is then told to end, with a file
+        that it looks for before every run. So a ladder is one process, which matters where a process compiles
+        what it runs (Julia, JAX), and still ends when it has what is needed.
+        """
+        stem = self.work(case, f'{framework}.{configuration["name"]}.{tag}')
         job = {'model': self.model(case), 'operators': operators, 'problem': problem, 'psi0': psi0,
                'times': [k * (T / intervals) for k in range(intervals + 1)], 'config': configuration, 'runs': runs,
-               'time_limit': self.time_limit, 'warmup': True}
-        stem = self.work(case, f'{framework}.{configuration["name"]}.{tag}')
+               'time_limit': self.time_limit, 'warmup': True, 'stop': stem + '.stop'}
         write_json(stem + '.job.json', job)
-        if os.path.exists(stem + '.result.json'):
-            os.remove(stem + '.result.json')
+        for left in ('.result.json', '.stop'):
+            if os.path.exists(stem + left):
+                os.remove(stem + left)
         # A driver writes its result again after every run. One that has written nothing for four times the limit of a
         # solution (and the time of starting up) is at a solution that doesn't end, and is stopped
         patience = 600 + 4 * self.time_limit
         started = time.time()
         with open(stem + '.log', 'w') as output:
             process = subprocess.Popen([*self.runner, *self.drivers[framework], stem + '.job.json', stem + '.result.json'],
-                                       stdout=output, stderr=subprocess.STDOUT, env=self.environment)
+                                       stdout=output, stderr=subprocess.STDOUT, env=self.driver_environment)
+            seen = None
             while True:
                 try:
-                    code = process.wait(timeout=5)
+                    code = process.wait(timeout=.5)
                     failure = f'exit code {code}' if code else None
                     break
                 except subprocess.TimeoutExpired:
@@ -290,6 +316,10 @@ class Session:
                         process.wait()
                         failure = f'stopped: no solution within {patience:.0f} s'
                         break
+                    if enough is not None and last != seen and last != started and not os.path.exists(stem + '.stop'):
+                        seen = last
+                        if enough(read_json(stem + '.result.json')):
+                            open(stem + '.stop', 'w').close()
         result = read_json(stem + '.result.json') if os.path.exists(stem + '.result.json') else {'framework': framework, 'runs': []}
         if failure or not result.get('finished'):
             with open(stem + '.log') as f:
@@ -333,6 +363,26 @@ def with_errors(result, reference, relative_first=False):
     for run in result.get('runs', []):
         if 'values' in run:
             run['error'] = error_of(normalized(run['values']) if relative_first else run['values'], reference, relative_first)
+    return result
+
+
+def ladder(s, framework, run, reference, relative_first, accuracies):
+    """A ladder of tolerances from the loosest on, each run with its error: run(runs, tag, enough) -> the result of a driver.
+
+    The tightest tolerances are the most expensive runs of a ladder, and are not needed once the ladder has reached
+    the tightest accuracy asked for. So it ends when two runs in a row are within a tenth of that accuracy; and, as
+    always, when a run is over the time limit.
+    """
+    runs = ladder_runs(s, framework)
+    within = min(accuracies) / 10
+
+    def enough(result):
+        solved = [r for r in with_errors(result, reference, relative_first).get('runs', []) if 'values' in r]
+        return len(solved) >= 2 and all(r['error'] <= within for r in solved[-2:])
+
+    result = with_errors(run(runs, 'ladder', enough), reference, relative_first)
+    if len(result.get('runs', [])) < len(runs) and not result.get('failure') and enough(result):
+        result['ended'] = f'two runs in a row are within {within:g}: the tighter tolerances of the ladder are not needed'
     return result
 
 
@@ -387,32 +437,42 @@ def solve_ladder(s, case, framework, configuration, problem, T, tag, reference, 
     if (why := s.left_out(framework, configuration, problem, case)) is not None:
         return s.unit(case, name + '.ladder', lambda: {'framework': framework, 'runs': [], 'left_out': why})
 
-    def run(runs, what):
+    def run(runs, what, enough=None):
         if framework == 'cppqed':
             extra = ['--initState', psi0] if psi0 else []
-            return s.cppqed_runs(case, problem, configuration['picture'][problem], T, runs, extra)
-        return s.driver(case, framework, configuration, problem, T, runs, f'{tag}.{what}', psi0=psi0)
+            return s.cppqed_runs(case, problem, configuration['picture'][problem], T, runs, extra, enough)
+        return s.driver(case, framework, configuration, problem, T, runs, f'{tag}.{what}', psi0=psi0, enough=enough)
 
-    ladder = s.unit(case, name + '.ladder', lambda: with_errors(run(ladder_runs(s, framework), 'ladder'), reference, relative_first))
-    solved = [r for r in ladder.get('runs', []) if 'values' in r]
-    if not solved or solved[0]['seconds'][-1] > s.time_limit or ladder.get('failure', '').startswith('stopped'):
-        s.leave_out_from(framework, configuration, problem, case, (ladder.get('failure') or 'the loosest tolerance took longer than the limit, or failed')[:200])
+    accuracies = ACCURACIES + (TRAJECTORY_ACCURACIES if problem == 'nojump' else [])
+    rungs = s.unit(case, name + '.ladder', lambda: ladder(s, framework, run, reference, relative_first, accuracies))
+    solved = [r for r in rungs.get('runs', []) if 'values' in r]
+    if not solved or solved[0]['seconds'][-1] > s.time_limit or rungs.get('failure', '').startswith('stopped'):
+        s.leave_out_from(framework, configuration, problem, case, (rungs.get('failure') or 'the loosest tolerance took longer than the limit, or failed')[:200])
 
-    for accuracy in ACCURACIES:
-        k, at = chosen(ladder, accuracy)
-        if at is None or framework == 'pyref':  # the reference driver is there for its results: its times mean nothing
-            continue
-        runs = [{'rtol': at['rtol'], 'atol': at['atol'], 'repeats': max(1, min(5, int(2. / max(at['seconds'][-1], 1e-3))))}]
+    # The time at each accuracy: the tolerance chosen for it, solved again. The tolerances of all the accuracies are one
+    # job, so that a round is one process (which compiles once where a process compiles)
+    at = {accuracy: chosen(rungs, accuracy)[1] for accuracy in ACCURACIES}
+    at = {accuracy: run_ for accuracy, run_ in at.items() if run_ is not None}
+    if not at or framework == 'pyref':  # the reference driver is there for its results: its times mean nothing
+        return rungs
+    tolerances = {run_['rtol']: run_ for run_ in at.values()}
+    runs = [{'rtol': r['rtol'], 'atol': r['atol'], 'repeats': max(1, min(5, int(2. / max(r['seconds'][-1], 1e-3))))} for r in tolerances.values()]
 
-        def timing():
-            rounds = [with_errors(run(runs, f'timing-{accuracy:g}-{r}'), reference, relative_first) for r in range(s.rounds)]
-            seconds = [t for r in rounds for one in r.get('runs', []) for t in one.get('seconds', [])]
-            return {'framework': framework, 'accuracy': accuracy, 'rtol': at['rtol'], 'atol': at['atol'], 'error': at['error'],
-                    'seconds': seconds, 'median': statistics.median(seconds) if seconds else None,
-                    'stats': at.get('stats'), 'first_call': [r.get('seconds_first_call') for r in rounds], 'state': machine_state(s.core)}
+    def timings():
+        rounds = [with_errors(run(runs, f'timings-{r}'), reference, relative_first) for r in range(s.rounds)]
+        of = lambda rtol, key: [x for r in rounds for one in r.get('runs', []) if one.get('rtol') == rtol
+                                for x in (one.get(key) if isinstance(one.get(key), list) else [one[key]] if key in one else [])]
+        per = {}
+        for accuracy, run_ in at.items():
+            seconds = of(run_['rtol'], 'seconds')
+            per[f'{accuracy:g}'] = {'rtol': run_['rtol'], 'atol': run_['atol'], 'error': run_['error'], 'seconds': seconds,
+                                    'median': statistics.median(seconds) if seconds else None, 'stats': run_.get('stats'),
+                                    'compilation': of(run_['rtol'], 'seconds_compilation_and_first_solution')}
+        return {'framework': framework, 'accuracies': per, 'first_call': [r.get('seconds_first_call') for r in rounds],
+                'failures': [r['failure'][-300:] for r in rounds if r.get('failure')], 'state': machine_state(s.core)}
 
-        s.unit(case, f'{name}.timing-{accuracy:g}', timing)
-    return ladder
+    s.unit(case, name + '.timings', timings)
+    return rungs
 
 
 def master_equation(s, case, frameworks):
@@ -467,7 +527,7 @@ def between_jumps(s, case, frameworks):
     return window
 
 
-def trajectories(s, case, frameworks, master_reference):
+def trajectories(s, case, frameworks):
     """Stage 3 of the head of this file, for one case, after between_jumps."""
     T = case.T
     for framework in frameworks:
@@ -495,11 +555,16 @@ def trajectories(s, case, frameworks, master_reference):
                         return {'framework': framework, 'accuracy': accuracy, 'left_out': why}
                     pilot = run([1, 2])
                     if 'seconds' not in pilot:
-                        return {'framework': framework, 'accuracy': accuracy, **pilot}
-                    each = pilot['seconds'][-1] / 2
-                    count = min(TRAJECTORIES, int(s.time_limit / max(each, 1e-9)))
+                        res = {'framework': framework, 'accuracy': accuracy, **pilot}
+                        if pilot.get('over_limit') or str(pilot.get('error', '')).startswith('stopped'):  # they did not end
+                            res.update(too_slow=True, left_out='a trajectory takes longer than four times the limit')
+                        return res
+                    each = max(pilot['seconds'][-1] / 2, 1e-9)
+                    # at least TRAJECTORIES of them if the time limit allows; more, for the statistics, while they are cheap
+                    cheap = 0 if framework == 'pyref' else int((ENSEMBLE_SECONDS / 6 if s.smoke else ENSEMBLE_SECONDS) / each)
+                    count = min(max(TRAJECTORIES, min(MOST_TRAJECTORIES, cheap)), int(s.time_limit / each))
                     if count < FEWEST_TRAJECTORIES:
-                        return {'framework': framework, 'accuracy': accuracy, 'seconds_each': each, 'pilot': pilot,
+                        return {'framework': framework, 'accuracy': accuracy, 'seconds_each': each, 'pilot': pilot, 'too_slow': True,
                                 'left_out': f'a trajectory takes {each:.0f} s: fewer than {FEWEST_TRAJECTORIES} within the limit'}
                     result = run(list(range(1, count + 1)))
                     if 'seconds' in result:
@@ -508,7 +573,7 @@ def trajectories(s, case, frameworks, master_reference):
                             'state': machine_state(s.core)}
 
                 done = s.unit(case, f'{name}.trajectories-{accuracy:g}', ensemble)
-                if 'seconds_each' in done and 'left_out' in done:  # also when the unit is read after a restart
+                if done.get('too_slow'):  # also when the unit is read after a restart
                     s.leave_out_from(framework, configuration, 'trajectories', case, done['left_out'])
 
             # the one case where a single trajectory has a reference: a ladder of its own
@@ -516,13 +581,14 @@ def trajectories(s, case, frameworks, master_reference):
                 times = [k * (T / INTERVALS) for k in range(INTERVALS + 1)]
                 reference = [case.closed(t) for t in times]
 
-                def single(runs):
+                def single(runs, tag, enough=None):
                     if framework == 'cppqed':
-                        return s.cppqed_runs(case, 'qjmc', configuration['picture']['trajectories'], T, runs, ['--normTol', '1e-6'])
-                    return s.driver(case, framework, configuration, 'trajectories', T, [{**r, 'seeds': [1], 'norm_tol': 1e-6} for r in runs], 'single-trajectory')
+                        return s.cppqed_runs(case, 'qjmc', configuration['picture']['trajectories'], T, runs, ['--normTol', '1e-6'], enough)
+                    return s.driver(case, framework, configuration, 'trajectories', T, [{**r, 'seeds': [1], 'norm_tol': 1e-6} for r in runs],
+                                    f'single-trajectory.{tag}', enough=enough)
 
                 if s.left_out(framework, configuration, 'trajectories', case) is None:
-                    s.unit(case, name + '.single-trajectory.ladder', lambda: with_errors(single(ladder_runs(s, framework)), reference))
+                    s.unit(case, name + '.single-trajectory.ladder', lambda: ladder(s, framework, single, reference, False, TRAJECTORY_ACCURACIES))
 
 
 # ── the machine ───────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -622,7 +688,7 @@ def main():
     suite_name = option(args, '--suite', 'full')
     drivers = read_json(option(args, '--drivers')) if '--drivers' in args else {}
     core = option(args, '--core')
-    s = Session(out, os.path.abspath(build), drivers, core, int(option(args, '--rounds', 3)), float(option(args, '--time-limit', 3600)), suite_name == 'smoke')
+    s = Session(out, os.path.abspath(build), drivers, core, int(option(args, '--rounds', 3)), float(option(args, '--time-limit', 1800)), suite_name == 'smoke')
     if s.runner and subprocess.run([*s.runner, 'true']).returncode:
         sys.exit(f'cannot pin to core {core}')
 
@@ -658,18 +724,20 @@ def main():
     session['starts'].append(machine_state(core))
     write_json(session_file, session)
 
+    # The models first, of every system. Then the systems in turn at their smallest size, at the next one, and so on:
+    # a session that is stopped early has every system up to some size, and what takes long comes last
     for system in systems:
-        log(system['title'])
-        matrix = {case.size: case for case in system['matrix']}
-        for case in system['vector']:
-            for c in [case] + ([matrix[case.size]] if case.size in matrix else []):
-                check_models(s, c, frameworks)
-        for case in system['matrix']:
-            master_equation(s, case, frameworks)
-        for case in system['vector']:
-            if between_jumps(s, case, frameworks) is not None:
-                reference = s.path(case, 'reference.master.json')
-                trajectories(s, case, frameworks, read_json(reference) if case.size in matrix and os.path.exists(reference) else None)
+        for case in {c.size: c for c in system['vector'] + system['matrix']}.values():
+            check_models(s, case, frameworks)
+    for rank in range(max(len(system[kind]) for system in systems for kind in ('vector', 'matrix'))):
+        for system in systems:
+            if rank < len(system['matrix']):
+                log(f"{system['title']}: the master equation, size {system['matrix'][rank].size}")
+                master_equation(s, system['matrix'][rank], frameworks)
+            if rank < len(system['vector']):
+                log(f"{system['title']}: trajectories, size {system['vector'][rank].size}")
+                if between_jumps(s, system['vector'][rank], frameworks) is not None:
+                    trajectories(s, system['vector'][rank], frameworks)
 
     session['ends'] = session.get('ends', []) + [machine_state(core)]
     write_json(session_file, session)

@@ -14,14 +14,19 @@
 #                         connection drops. It installs what is not there yet (about half an hour, 6 GB), builds
 #                         (minutes), measures, and packs.
 #   ./session.sh status   where it is: the end of its log, and whether it has finished. As often as you like.
+#   ./session.sh pack     what a running session has so far, with its tables, as results-so-far.tar.gz: the systems
+#                         are measured in turn from their smallest size up, so a long session can be looked at underway
 #
 # First a smoke session, then the real one, in the same directory:
 #
 #   ./session.sh start --smoke    every system at its smallest sizes, with every framework and every kind of problem:
-#                                 it tells within the hour whether everything works on this machine. When status says
-#                                 FINISHED, copy results-smoke.tar.gz back, and wait for it to be looked at.
-#   ./session.sh start            the measurements: a day or more (a single solution may take --time-limit).
-#                                 When status says FINISHED, copy results.tar.gz back.
+#                                 it tells whether everything works on this machine. An hour without QuantumOptics.jl,
+#                                 and a few with it: every process of Julia compiles what it runs, and there are
+#                                 about two hundred. When status says FINISHED, copy results-smoke.tar.gz back, and
+#                                 wait for it to be looked at.
+#   ./session.sh start            the measurements: days (a single solution may take --time-limit). The systems are
+#                                 measured in turn from their smallest size up, and ./session.sh pack gives what
+#                                 there is so far. When status says FINISHED, copy results.tar.gz back.
 #
 # A session that was stopped (the machine restarted, or something failed and was repaired) goes on where it was when
 # it is started again with the same options: what is installed, built or measured is not done again.
@@ -31,8 +36,9 @@
 #   --label TEXT     the name of the machine in the results (default: zen2-vm)
 #   --rounds N       processes per timing, whose median is taken (default 3)
 #   --jobs N         compilers at once (default: one per 2.5 GB of free memory, and no more than the cores)
-#   --time-limit S   seconds that a single solution may take (default 3600, in a smoke session 300). A framework that
-#                    takes longer at a size is left out at the larger ones
+#   --time-limit S   seconds that a single solution may take (default 1800, in a smoke session 300). A framework that
+#                    takes longer at a size is left out at the larger ones. This is what the length of a session
+#                    depends on most: a ladder is up to twenty solutions, of fifteen configurations
 #   --frameworks, --systems   only these, separated by commas (cppqed/benchmarks/frameworks/run.py has the names:
 #                    cppqed, pyref, qutip, quantumoptics, qiskit-dynamics). Only what the frameworks named need is
 #                    installed: Julia for quantumoptics, uv and a Python environment for each of the other two
@@ -63,6 +69,10 @@ die() { echo "session.sh: $*" >&2; exit 2; }
 
 # shellcheck source=env/versions.sh
 source "$frameworks/env/versions.sh"
+
+# The libraries of C++QED's toolchain are for C++QED's executables. The other frameworks bring their own, and are
+# installed and run with the library path as it was (run.py restores it for the drivers from this variable)
+export SESSION_ORIGINAL_LD_LIBRARY_PATH=${SESSION_ORIGINAL_LD_LIBRARY_PATH-${LD_LIBRARY_PATH-}}
 
 TOOLCHAIN=${TOOLCHAIN:-$HOME/opt/toolchain}
 if [[ -d $TOOLCHAIN ]]; then
@@ -168,6 +178,7 @@ python_environment() {  # NAME, and a line of Python that imports what was insta
 }
 
 install() {
+  if [[ -n $SESSION_ORIGINAL_LD_LIBRARY_PATH ]]; then export LD_LIBRARY_PATH=$SESSION_ORIGINAL_LD_LIBRARY_PATH; else unset LD_LIBRARY_PATH; fi
   case $1 in
     uv)
       mkdir -p "$env/uv"
@@ -196,13 +207,24 @@ install() {
         else
             try
                 Pkg.add([PackageSpec(name="QuantumOptics", version=ARGS[1]), PackageSpec(name="JSON", version=ARGS[2])])
-            catch  # the driver reads its jobs with either major version of JSON: let the resolver choose
-                Pkg.add([PackageSpec(name="QuantumOptics", version=ARGS[1]), PackageSpec(name="JSON")])
+            catch e1
+                println("not as asked: ", first(sprint(showerror, e1), 500))
+                try  # the driver reads its jobs with either major version of JSON: let the resolver choose
+                    Pkg.add([PackageSpec(name="QuantumOptics", version=ARGS[1]), PackageSpec(name="JSON")])
+                catch e2  # whatever goes with this Julia: the results say which version it was
+                    println("not with this version of QuantumOptics either: ", first(sprint(showerror, e2), 500))
+                    Pkg.add([PackageSpec(name="QuantumOptics"), PackageSpec(name="JSON")])
+                end
             end
         end
         Pkg.precompile()
         Pkg.status(mode=Pkg.PKGMODE_MANIFEST)' "$QUANTUMOPTICS_VERSION" "$JSON_VERSION"
-      "$env/julia/bin/julia" --startup-file=no --project="$env/julia-project" -e 'using QuantumOptics; import JSON; println("QuantumOptics.jl ", pkgversion(QuantumOptics), " on Julia ", VERSION)'
+      # what the driver loads, and JSON at work; the last line is what the log of the session shows
+      "$env/julia/bin/julia" --startup-file=no --project="$env/julia-project" -e '
+        using LinearAlgebra, SparseArrays, QuantumOptics
+        import JSON
+        JSON.parse(sprint(JSON.print, Dict("a" => Any[1, 2.5, nothing, true])))["a"][2] == 2.5 || error("JSON does not give back what it was given")
+        println("QuantumOptics.jl ", pkgversion(QuantumOptics), " with JSON ", pkgversion(JSON), " on Julia ", VERSION)'
       ;;
     *) die "no such install: $1";;
   esac
@@ -277,6 +299,17 @@ status() {
   else
     echo "not started: ./session.sh start --smoke"
   fi
+}
+
+# What the session that is running, or was run last, has so far: collected, with its tables, and packed
+pack() {
+  local out=results; [[ -d $out/units ]] || out=results-smoke
+  [[ -d $out/units ]] || die "nothing measured yet"
+  python3 "$frameworks/run.py" "$out" --collect > /dev/null
+  python3 "$frameworks/report.py" "$out/results.json" > "$out/REPORT.md"
+  cp "$log" "$out/session.log"
+  tar -czf results-so-far.tar.gz --exclude='*.state' "$out"
+  echo "packed $out as it is now: $root/results-so-far.tar.gz ($(du -h results-so-far.tar.gz | cut -f1))"
 }
 
 # ── the session itself: called by start, detached ─────────────────────────────────────────────────────────────────────
@@ -360,6 +393,7 @@ command=${1:-}; shift || true
 case $command in
   check) check;;
   status) status;;
+  pack) pack;;
   install) install "$@";;
   start)
     suite=full; core=10; label=zen2-vm; rounds=3; jobs=; limit=; only_frameworks=; only_systems=; installing=yes
@@ -377,7 +411,7 @@ case $command in
         *) die "unknown option $1";;
       esac
     done
-    [[ -n $limit ]] || { [[ $suite == smoke ]] && limit=300 || limit=3600; }
+    [[ -n $limit ]] || { [[ $suite == smoke ]] && limit=300 || limit=1800; }
     [[ $label =~ ^[A-Za-z0-9._-]+$ ]] || die "--label: letters, digits, dots, dashes and underscores only: $label"
     running && die "a session is running here already: ./session.sh status"
     [[ ! -e FINISHED-$suite ]] || die "this directory has the finished $suite session: for another one unpack the bundle elsewhere"

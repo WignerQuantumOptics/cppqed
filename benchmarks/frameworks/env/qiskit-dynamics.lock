@@ -1,0 +1,30 @@
+# The packages of the Qiskit Dynamics environment of the framework benchmarks (#80), to the last one: what uv resolved
+# from requirements-qiskit-dynamics.txt on 2026-12-26 with Python 3.12, and what the smoke session on the development
+# machine ran with. session.sh installs exactly these when this file is there; remove it to resolve anew.
+arraylias==0.1.1
+contourpy==1.4.0
+cycler==0.12.1
+dill==0.4.1
+fonttools==4.69.1
+jax==0.7.2
+jaxlib==0.7.2
+kiwisolver==1.5.1
+matplotlib==3.11.2
+ml-dtypes==0.7.0
+mpmath==1.3.0
+multiset==3.2.0
+numpy==2.3.3
+opt-einsum==3.4.0
+packaging==26.4
+pillow==13.0.0
+pyparsing==3.3.4
+python-dateutil==4.0.0
+qiskit==1.3.0
+qiskit-dynamics==0.6.0
+rustworkx==0.18.1
+scipy==1.16.2
+stevedore==5.10.0
+symengine==0.13.0
+sympy==1.14.0
+typing-extensions==4.16.0
+tzdata==2026.6

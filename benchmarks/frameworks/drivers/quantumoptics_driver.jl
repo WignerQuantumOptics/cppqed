@@ -13,9 +13,12 @@
 #                       the jump operators as LazyTensors. Nothing is formed in the whole space, which is the
 #                       counterpart of how C++QED applies a composite system. The solvers are those that take the
 #                       non-Hermitian Hamiltonian (master_nh, mcwf_nh): with lazy operators the others apply every
-#                       jump operator and its adjoint at each evaluation of the right-hand side. The adjoints that
-#                       the master equation needs are given with their factors as sparse matrices of their own:
-#                       those that `dagger` makes are wrapped ones, which a LazyTensor applies as dense.
+#                       jump operator and its adjoint at each evaluation of the right-hand side.
+#   adjoints    of the lazy operators; only the master equation needs them (ρ is multiplied by them from the right):
+#               own (the default): master_nh makes them itself, with `dagger`, as when a user gives none;
+#               sparse: they are given to it, each factor of a LazyTensor a sparse matrix of its own (`lazyadjoint`).
+#               In the source of QuantumOpticsBase the two are applied by different kernels. Which one is faster was
+#               not known when this was written, so there is a configuration for each.
 #
 # The ODE integrator is the default one, DP5 (Dormand-Prince 5(4)), with the tolerances of the job.
 #
@@ -29,7 +32,6 @@
 
 using LinearAlgebra
 using SparseArrays
-using Statistics
 using QuantumOptics
 import JSON
 
@@ -90,6 +92,7 @@ function read_operators(path)
             end
             k += n
         elseif head[1] == "end"
+            K === nothing && error("$path has no K")
             return dims, K, Js, labels, psi
         else
             error("$path: unexpected line $(lines[k-1])")
@@ -99,14 +102,14 @@ function read_operators(path)
 end
 
 
-function deviation(a, b)
+function largest_deviation(a, b)
     d = a - b
     isempty(nonzeros(d)) ? 0.0 : Float64(maximum(abs, nonzeros(d)))
 end
 
 
 "The expectation values of e_ops as the numbers of the output: a complex one as two"
-function flatten(row, model)
+function flat_values(row, model)
     out = Float64[]
     for (v, e) in zip(row, model["e_ops"])
         isfinite(v) || error("the solution is not finite")
@@ -121,15 +124,20 @@ end
 lazyadjoint(t) = LazyTensor(t.basis_r, t.basis_l, t.indices, Tuple(SparseOperator(o.basis_r, o.basis_l, sparse(o.data')) for o in t.operators), conj(t.factor))
 
 
+mean_of(v) = sum(v) / length(v)
+
+"The standard error of the mean of v"
+sem_of(v) = length(v) > 1 ? sqrt(sum(abs2, v .- mean_of(v)) / (length(v) - 1) / length(v)) : 0.0
+
+
 "each[trajectory][instant][number] -> the mean and its standard error"
-function ensemble(each, jumps)
+function ensemble_average(each, jumps)
     n = length(each)
     instants = length(each[1])
     numbers = length(each[1][1])
-    means = [[mean(each[i][k][j] for i in 1:n) for j in 1:numbers] for k in 1:instants]
-    errors = [[n > 1 ? std([each[i][k][j] for i in 1:n]) / sqrt(n) : 0.0 for j in 1:numbers] for k in 1:instants]
-    Dict{String,Any}("values" => means, "sem" => errors, "trajectories" => n, "jumps" => mean(jumps),
-                     "jumps_sem" => n > 1 ? std(jumps) / sqrt(n) : 0.0)
+    means = [[mean_of([each[i][k][j] for i in 1:n]) for j in 1:numbers] for k in 1:instants]
+    errors = [[sem_of([each[i][k][j] for i in 1:n]) for j in 1:numbers] for k in 1:instants]
+    Dict{String,Any}("values" => means, "sem" => errors, "trajectories" => n, "jumps" => mean_of(jumps), "jumps_sem" => sem_of(jumps))
 end
 
 
@@ -137,7 +145,9 @@ end
 function timed_runs(job, result, path, solve)
     limit = get(job, "time_limit", nothing)
     over = nothing
+    stop = get(job, "stop", nothing)
     for run in job["runs"]
+        stop !== nothing && isfile(stop) && break  # run.py has what it needs: the remaining runs are left
         entry = Dict{String,Any}("rtol" => run["rtol"], "atol" => run["atol"])
         if over !== nothing
             entry["skipped"] = "a run before this took $(round(Int, over)) s, over the limit of $(round(Int, limit)) s"
@@ -157,6 +167,8 @@ function timed_runs(job, result, path, solve)
                 entry["seconds"] = seconds
                 merge!(entry, solved)
             catch e
+                showerror(stderr, e, catch_backtrace())  # the whole of it into the log
+                println(stderr)
                 entry["error"] = first(sprint(showerror, e), 2000)
             end
         end
@@ -179,6 +191,7 @@ function main()
     BLAS.set_num_threads(1)
 
     lazy = get(config, "operators", "sparse") == "lazy"
+    given_adjoints = lazy && get(config, "adjoints", "own") == "sparse"
     times = Float64.(job["times"])
     dims = Int.(model["dims"])
     R = length(dims)
@@ -218,7 +231,7 @@ function main()
             op = complexof(term[1]) * reduce(tensor, [get(on, k, identities[k]) for k in 1:R])
             total = total === nothing ? op : total + op
         end
-        total
+        total === nothing ? SparseOperator(b, spzeros(ComplexF64, D, D)) : total
     end
 
     # a term as a LazyTensor, with the given factor instead of its own if there is one
@@ -236,6 +249,7 @@ function main()
     product = reduce(tensor, [Ket(bases[k], ComplexF64[complexof(a) for a in model["psi0"][k]]) for k in 1:R])
     psi0 = product
     if get(job, "psi0", nothing) !== nothing
+        filesize(job["psi0"]) == 16 * D || error("$(job["psi0"]) holds $(div(filesize(job["psi0"]), 16)) amplitudes, not $D")
         data = Vector{ComplexF64}(undef, D)
         read!(job["psi0"], data)
         psi0 = Ket(b, data)
@@ -263,8 +277,11 @@ function main()
             push!(J_lazy, lazytensor(term, name -> small[name], complexof(term[1])))
         end
         Hnh_lazy = LazySum(parts...)
-        Hnh_lazy_dagger = LazySum([lazyadjoint(part) for part in parts]...)
-        J_lazy_dagger = [lazyadjoint(j) for j in J_lazy]
+        J_lazy = identity.(J_lazy)  # a vector of operators, not of anything
+        if given_adjoints
+            Hnh_lazy_dagger = LazySum([lazyadjoint(part) for part in parts]...)
+            J_lazy_dagger = [lazyadjoint(j) for j in J_lazy]
+        end
     end
 
     versions = Dict{String,Any}("julia" => string(VERSION), "QuantumOptics" => string(pkgversion(QuantumOptics)))
@@ -272,10 +289,15 @@ function main()
         versions["QuantumOpticsBase"] = string(pkgversion(QuantumOptics.QuantumOpticsBase))
     catch
     end
+    try
+        versions["JSON"] = string(pkgversion(JSON))
+    catch
+    end
     result["versions"] = versions
     result["threads"] = Dict("julia" => Threads.nthreads(), "blas" => BLAS.get_num_threads())
     result["seconds_setup"] = (time_ns() - start) / 1e9
-    result["data_types"] = Dict("H" => string(typeof(H.data)), "Hnh" => string(typeof(lazy ? Hnh_lazy : Hnh.data)))
+    # the type of a LazySum names every one of its terms: its size says as much
+    result["data_types"] = Dict("H" => string(typeof(H.data)), "Hnh" => lazy ? "LazySum of $(length(parts)) LazyTensors" : string(typeof(Hnh.data)))
     write_result(path, result)
 
     # ── the comparison with C++QED's operators ────────────────────────────────────────────────────────────────────────
@@ -290,10 +312,28 @@ function main()
             check["ok"] = false
             check["why"] = "$(length(Js)) jump operators in the file, $(length(J)) in the model"
         else
-            check["K"] = deviation(-im * H.data - 0.5 * JdaggerJ, K)
-            check["J"] = [deviation(sparse(j.data), reference) for (j, reference) in zip(J, Js)]
+            check["K"] = largest_deviation(-im * H.data - 0.5 * JdaggerJ, K)
+            check["J"] = [largest_deviation(sparse(j.data), reference) for (j, reference) in zip(J, Js)]
             check["psi0"] = Float64(maximum(abs, product.data - psi))
             check["ok"] = max(check["K"], check["psi0"], check["J"]...) <= CHECK_TOLERANCE
+            if lazy  # what this configuration is solved with, as sparse matrices, against the operators just compared
+                try
+                    deviations = Float64[largest_deviation(sparse(Hnh_lazy).data, Hnh.data)]
+                    for (a, j) in zip(J_lazy, J)
+                        push!(deviations, largest_deviation(sparse(a).data, j.data))
+                    end
+                    if given_adjoints
+                        push!(deviations, largest_deviation(sparse(Hnh_lazy_dagger).data, sparse(Hnh.data')))
+                        for (a, j) in zip(J_lazy_dagger, J)
+                            push!(deviations, largest_deviation(sparse(a).data, sparse(j.data')))
+                        end
+                    end
+                    check["lazy"] = maximum(deviations)
+                    check["ok"] = check["ok"] && check["lazy"] <= CHECK_TOLERANCE
+                catch e  # the conversion is not what is measured: without it, the solutions still have to reach the reference
+                    check["lazy_not_compared"] = first(sprint(showerror, e), 500)
+                end
+            end
         end
         result["check"] = check
         write_result(path, result)
@@ -307,12 +347,16 @@ function main()
 
         function master(run, instants)
             fout(t, rho) = observe(rho)
-            tout, values = lazy ?
-                timeevolution.master_nh(instants, psi0, Hnh_lazy, J_lazy; Hnhdagger=Hnh_lazy_dagger, Jdagger=J_lazy_dagger, fout=fout,
-                                        reltol=run["rtol"], abstol=run["atol"], maxiters=MAXITERS) :
-                timeevolution.master(instants, psi0, H, J; fout=fout, reltol=run["rtol"], abstol=run["atol"], maxiters=MAXITERS)
+            if !lazy
+                tout, values = timeevolution.master(instants, psi0, H, J; fout=fout, reltol=run["rtol"], abstol=run["atol"], maxiters=MAXITERS)
+            elseif given_adjoints
+                tout, values = timeevolution.master_nh(instants, psi0, Hnh_lazy, J_lazy; Hnhdagger=Hnh_lazy_dagger, Jdagger=J_lazy_dagger, fout=fout,
+                                                       reltol=run["rtol"], abstol=run["atol"], maxiters=MAXITERS)
+            else
+                tout, values = timeevolution.master_nh(instants, psi0, Hnh_lazy, J_lazy; fout=fout, reltol=run["rtol"], abstol=run["atol"], maxiters=MAXITERS)
+            end
             whole_run(tout, instants)
-            Dict{String,Any}("values" => [flatten(v, model) for v in values])
+            Dict{String,Any}("values" => [flat_values(v, model) for v in values])
         end
 
         # the state is not normalized here, and neither are the values: the norm is one of them
@@ -320,13 +364,13 @@ function main()
             fout(t, psi) = observe(psi)
             tout, values = timeevolution.schroedinger(instants, psi0, lazy ? Hnh_lazy : Hnh; fout=fout, reltol=run["rtol"], abstol=run["atol"], maxiters=MAXITERS)
             whole_run(tout, instants)
-            Dict{String,Any}("values" => [flatten(v, model) for v in values])
+            Dict{String,Any}("values" => [flat_values(v, model) for v in values])
         end
 
         # between jumps the norm of the state decays: the values are divided by it
         function trajectories(run, instants)
             fout(t, psi) = observe(psi) ./ real(dot(psi.data, psi.data))
-            each = Any[]
+            each = Vector{Vector{Float64}}[]
             jumps = Int[]
             for seed in run["seeds"]
                 tout, values, jump_times, jump_indices = lazy ?
@@ -335,10 +379,10 @@ function main()
                     timeevolution.mcwf(instants, psi0, H, J; seed=UInt(seed), fout=fout, display_jumps=true,
                                        reltol=run["rtol"], abstol=run["atol"], maxiters=MAXITERS)
                 whole_run(tout, instants)
-                push!(each, [flatten(v, model) for v in values])
+                push!(each, [flat_values(v, model) for v in values])
                 push!(jumps, length(jump_times))
             end
-            ensemble(each, jumps)
+            ensemble_average(each, jumps)
         end
 
         solve = Dict("master" => master, "nojump" => nojump, "trajectories" => trajectories)[job["problem"]]
@@ -350,6 +394,7 @@ function main()
             if job["problem"] == "trajectories"
                 first_run["seeds"] = [0]
                 solve(first_run, times)
+                ensemble_average([[[0.0, 1.0]], [[1.0, 0.0]]], [0, 1])  # the statistics of several trajectories, compiled here too
             else
                 solve(first_run, [0.0, times[2] * 1e-3])
             end
@@ -364,4 +409,10 @@ function main()
     write_result(path, result)
 end
 
-main()
+try
+    main()
+catch e
+    showerror(stderr, e, catch_backtrace())
+    println(stderr, "\nFAILED: ", first(sprint(showerror, e), 1000))  # run.py keeps the end of the log
+    exit(1)
+end

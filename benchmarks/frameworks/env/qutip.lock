@@ -1,0 +1,7 @@
+# The packages of the QuTiP environment of the framework benchmarks (#80), to the last one: what uv resolved from
+# requirements-qutip.txt on 2026-12-26 with Python 3.12, and what the smoke session on the development machine ran with.
+# session.sh installs exactly these when this file is there; remove it to resolve anew.
+numpy==2.5.5
+packaging==26.4
+qutip==5.4.0
+scipy==1.18.1

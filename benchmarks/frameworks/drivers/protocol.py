@@ -19,6 +19,8 @@ The job:
   config      what the framework is asked to use: its integrator, its operator format, …
   runs        a list of {rtol, atol, repeats, …}; for trajectories also {seeds, norm_tol}
   time_limit  seconds; after a solution that took longer, the remaining runs are skipped
+  stop        a file: if it exists before a run, that run and the remaining ones are left, without a word in the result
+              (run.py makes it when the runs so far are all it needs, so that a ladder can be one process and still end early)
   warmup      whether to solve once before timing (the just-in-time compilation of Julia and of JAX)
 
 The result, written again after every run, so that a driver that is killed leaves what it had:
@@ -137,6 +139,8 @@ def timed_runs(job, result, solve, prepare=None):
     limit = job.get('time_limit')
     over = None
     for run in job['runs']:
+        if job.get('stop') and os.path.exists(job['stop']):  # run.py has what it needs: the remaining runs are left
+            break
         entry = {k: run[k] for k in ('rtol', 'atol') if k in run}
         if over is not None:
             result.add_run({**entry, 'skipped': f'a run before this took {over:.0f} s, over the limit of {limit:.0f} s'})

@@ -58,7 +58,7 @@ def timing_cell(units, framework, configuration, problem, accuracy):
     ladder = units.get(stem + '.ladder')
     if ladder is None:
         return '', None
-    timing = units.get(f'{stem}.timing-{accuracy:g}')
+    timing = (units.get(stem + '.timings') or {}).get('accuracies', {}).get(f'{accuracy:g}')
     if timing and timing.get('median'):
         spread = (max(timing['seconds']) - min(timing['seconds'])) / timing['median']
         return seconds(timing['median']) + ('*' if spread > .1 else ''), timing['median']
@@ -119,20 +119,24 @@ def deviation_in_errors(result, reference, reference_sem, accuracy):
     - what the sample cannot see is an event rarer than one in its size, which moves a mean by up to its scale over
       the number of trajectories;
     - the errors of a trajectory add up along it: a hundred times the accuracy between jumps.
-    The unit is the three together. For a sampler that is right the figure is a few: it is the largest of about a
-    hundred comparisons, and with a few dozen trajectories up to 5 or 6 where a value has rare, large contributions
-    (the square of a thermal photon number). For one that is off by a fixed amount it grows with the square root of
-    the number of trajectories, so a figure in doubt is settled by more of them.
+    The unit is the three together. Returned are the median of the deviations over the instants and the observables,
+    and the largest one.
+    - For a sampler that is right the median is below 1 (0.7 where the standard error is the whole of the unit).
+    - The largest one is the largest of about a hundred, so a few; with a few dozen trajectories it can be 5 to 8
+      where a value has rare, large contributions (the square of a thermal photon number: seen with 64 trajectories
+      of a sampler that 2000 trajectories showed to be right). It is settled by more trajectories: for a sampler
+      that is off by a fixed amount, both figures grow with the square root of their number.
     """
-    worst = 0.
+    deviations = []
     values, sem = result['values'], result['sem']
     scales = [max(1., *(abs(row[j]) for row in reference)) for j in range(len(reference[0]))]
     floor = max(100 * accuracy, 1 / result['trajectories'])
     for k in range(1, len(values)):
         for j in range(len(values[k])):
             error = math.sqrt(sem[k][j] ** 2 + (reference_sem[k][j] if reference_sem else 0.) ** 2 + (floor * scales[j]) ** 2)
-            worst = max(worst, abs(values[k][j] - reference[k][j]) / error)
-    return worst
+            deviations.append(abs(values[k][j] - reference[k][j]) / error)
+    deviations.sort()
+    return deviations[len(deviations) // 2], deviations[-1]
 
 
 def trajectory_tables(units, sizes, accuracies, dimension):
@@ -158,9 +162,9 @@ def trajectory_tables(units, sizes, accuracies, dimension):
                     master = here.get('reference.master')
                     own = here.get(f'cppqed.default{suffix}')
                     if master and 'values' in master:
-                        a_row.append(f"{deviation_in_errors(u, master['values'], None, accuracy):.2g} (master)")
+                        a_row.append('{:.2g} / {:.2g} (master)'.format(*deviation_in_errors(u, master['values'], None, accuracy)))
                     elif own and 'values' in own and framework != 'cppqed':
-                        a_row.append(f"{deviation_in_errors(u, own['values'], own['sem'], accuracy):.2g} (C++QED)")
+                        a_row.append('{:.2g} / {:.2g} (C++QED)'.format(*deviation_in_errors(u, own['values'], own['sem'], accuracy)))
                     else:
                         a_row.append('')
             times.append(t_row), jumps.append(j_row), agreement.append(a_row)
@@ -168,7 +172,8 @@ def trajectory_tables(units, sizes, accuracies, dimension):
             continue
         out += (f'With the tolerance that gives an accuracy of {accuracy:g} between jumps: the time of a trajectory (and how many were run):\n\n'
                 + table(head, times) + '\nThe jumps of a trajectory, on average:\n\n' + table(head, jumps)
-                + '\nThe largest deviation of an average from the master equation, or from the average of C++QED’s trajectories, in standard errors:\n\n'
+                + '\nThe deviation of the averages from the master equation, or from the averages of C++QED’s trajectories, in standard errors: '
+                  'the median over the instants and the observables / the largest:\n\n'
                 + table(head, agreement) + '\n')
     return out
 
@@ -197,7 +202,7 @@ def models_table(units, sizes):
     names = names_of(units, '.check')
     if not names:
         return ''
-    rows = []
+    rows, lazy = [], False
     for framework, configuration in names:
         row = [f'{framework} ({configuration})']
         for size in sizes:
@@ -210,28 +215,40 @@ def models_table(units, sizes):
             elif 'K' not in check:
                 row.append(check.get('why', 'differs'))
             else:
-                row.append(f"{max([check['K'], check['psi0'], *check['J']]):.1e}" + ('' if check['ok'] else ' DIFFERS'))
+                # lazy operators: how far their sparse form is from the operators compared, if the driver could make it
+                lazy |= 'lazy' in check or 'lazy_not_compared' in check
+                row.append(f"{max([check['K'], check['psi0'], *check['J'], check.get('lazy', 0.)]):.1e}" + ('' if check['ok'] else ' DIFFERS')
+                           + (' (the lazy forms were not compared)' if 'lazy_not_compared' in check else ''))
         rows.append(row)
-    return ('The largest deviation of an element of the non-Hermitian Hamiltonian, of a jump operator or of the initial state from C++QED’s:\n\n'
+    return ('The largest deviation of an element of the non-Hermitian Hamiltonian, of a jump operator or of the initial state from C++QED’s'
+            + (' (for lazy operators, which are not matrices, also of their sparse form from the matrices compared)' if lazy else '') + ':\n\n'
             + table(['', *sizes], rows) + '\n')
 
 
 def first_calls(results):
-    """What the first solution of a process took beyond a later one is not in the times: here is how much it is."""
-    found = {}
+    """What a process does before its timed solutions is not in the times: here is how long it takes."""
+    first, compiled = {}, {}
     for system in results['units'].values():
         for size in system.values():
-            for name, u in size.items():
-                for t in u.get('first_call', []) if isinstance(u.get('first_call'), list) else []:
+            for u in size.values():
+                for t in u.get('first_call') or []:
                     if t:
-                        found.setdefault(u['framework'], []).append(t)
-    if not found:
-        return ''
-    rows = [[framework, seconds(min(ts)), seconds(sorted(ts)[len(ts) // 2]), seconds(max(ts))] for framework, ts in sorted(found.items())]
-    return ('## The first solution of a process\n\nNot in any time above: the solution that a driver makes before the timed ones, over a thousandth of '
-            'the first interval of output (a whole trajectory for trajectories). It holds the just-in-time compilation of Julia and of JAX. '
-            'C++QED has none of it, and is compiled beforehand instead (the build log of the session has the time of that).\n\n'
-            + table(['', 'shortest', 'median', 'longest'], rows) + '\n')
+                        first.setdefault(u['framework'], []).append(t)
+                for timing in (u.get('accuracies') or {}).values():
+                    for t in timing.get('compilation') or []:
+                        compiled.setdefault(u['framework'], []).append(t)
+    out = ''
+    if first:
+        rows = [[framework, seconds(min(ts)), seconds(sorted(ts)[len(ts) // 2]), seconds(max(ts))] for framework, ts in sorted(first.items())]
+        out += ('## The first solution of a process\n\nNot in any time above: the solution that a driver makes before the timed ones, over a thousandth of '
+                'the first interval of output (a whole trajectory for trajectories). For Julia it holds the just-in-time compilation. '
+                'C++QED has none of it, and is compiled beforehand instead (`compile-times.txt` of a session has the time of that).\n\n'
+                + table(['', 'shortest', 'median', 'longest'], rows) + '\n')
+    if compiled:
+        rows = [[framework, seconds(min(ts)), seconds(sorted(ts)[len(ts) // 2]), seconds(max(ts))] for framework, ts in sorted(compiled.items())]
+        out += ('What JAX compiles is for one pair of tolerances, so the compiled configurations do it before every timed run, together with a first '
+                'solution: not in any time above either.\n\n' + table(['', 'shortest', 'median', 'longest'], rows) + '\n')
+    return out
 
 
 def main():
