@@ -33,7 +33,9 @@
 #   --jobs N         compilers at once (default: one per 2.5 GB of free memory, and no more than the cores)
 #   --time-limit S   seconds that a single solution may take (default 3600, in a smoke session 300). A framework that
 #                    takes longer at a size is left out at the larger ones
-#   --frameworks, --systems   only these, separated by commas (cppqed/benchmarks/frameworks/run.py has the names)
+#   --frameworks, --systems   only these, separated by commas (cppqed/benchmarks/frameworks/run.py has the names:
+#                    cppqed, pyref, qutip, quantumoptics, qiskit-dynamics). Only what the frameworks named need is
+#                    installed: Julia for quantumoptics, uv and a Python environment for each of the other two
 #   --no-install     install nothing: the session runs with the frameworks that are under env/ already, if any
 #
 # What is installed, all of it under env/ in this directory and nothing as root:
@@ -287,15 +289,18 @@ session() {
   echo "$(date '+%F %T') $suite session on $label, C++QED at $(cat COMMIT), core $core, $rounds processes per timing, $limit s for a solution"
 
   mkdir -p "$env" "$out"
+  wanted() { [[ -z $only_frameworks || ,$only_frameworks, == *,$1,* ]]; }  # whether a framework is in the session
   if [[ $installing == yes ]]; then
-    step uv
-    if [[ -f $env/done-uv ]]; then
-      step qutip
-      step qiskit-dynamics
-    else
-      echo "                    without uv there is no Python environment: QuTiP and Qiskit Dynamics are left out"
+    if wanted qutip || wanted qiskit-dynamics; then
+      step uv
+      if [[ -f $env/done-uv ]]; then
+        if wanted qutip; then step qutip; fi
+        if wanted qiskit-dynamics; then step qiskit-dynamics; fi
+      else
+        echo "                    without uv there is no Python environment: QuTiP and Qiskit Dynamics are left out"
+      fi
     fi
-    step julia
+    if wanted quantumoptics; then step julia; fi
   else
     echo "                    nothing is installed (--no-install)"
   fi
@@ -319,10 +324,17 @@ session() {
   } > "$out/build.txt"
 
   echo "$(date '+%F %T') measuring"
+  # of the frameworks named, those that are there: one that could not be installed is left out, which is not an error
+  local chosen=
+  if [[ -n $only_frameworks ]]; then
+    chosen=$(python3 -c 'import json, sys
+there = ["cppqed", "pyref", *json.load(open(sys.argv[1]))]
+print(",".join(f for f in sys.argv[2].split(",") if f in there))' "$env/drivers.json" "$only_frameworks")
+  fi
   # shellcheck disable=SC2086
   python3 "$frameworks/run.py" "$out" --build build --drivers "$env/drivers.json" --suite "$suite" --core "$core" --rounds "$rounds" \
           --label "$label" --commit "$(cat COMMIT)" --time-limit "$limit" \
-          ${only_frameworks:+--frameworks "$only_frameworks"} ${only_systems:+--systems "$only_systems"}
+          ${chosen:+--frameworks "$chosen"} ${only_systems:+--systems "$only_systems"}
   python3 "$frameworks/report.py" "$out/results.json" > "$out/REPORT.md"
 
   if [[ $suite == full ]]; then
