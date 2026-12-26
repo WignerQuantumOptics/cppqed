@@ -70,12 +70,13 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ACCURACIES = [1e-4, 1e-7]                # of the master equation and of the evolution between jumps
 TRAJECTORY_ACCURACIES = [1e-4, 1e-6]     # at which trajectories are run
 LADDER = [10 ** (-k / 2) for k in range(4, 25)]  # relative tolerances 1e-2 … 1e-12, two for each decade
+SMOKE_LADDER = LADDER[::4]               # in a smoke session: one for every second decade
+PYREF_LADDER = [1e-4, 1e-6, 1e-8, 1e-10]  # the reference driver is slow, and is there for its results
 INTERVALS = 10                           # the observables are compared at this many instants after the start
 CHECK_DIMENSION = 1500                   # up to this dimension the operators are compared as matrices
 PYREF_DIMENSION = {'master': 24, 'nojump': 200, 'trajectories': 80}  # what plain Python can do in reasonable time
 TRAJECTORIES = 64                        # of a framework at a size, if the time limit allows
 FEWEST_TRAJECTORIES = 8
-VALIDATION_ERRORS = 5.                   # standard errors that an average of trajectories may be off by
 REFERENCE_TOLERANCE = (1e-13, 1e-19)
 
 # relative to the relative tolerance, the absolute one is where each framework has it by default
@@ -322,8 +323,9 @@ class Session:
         self.over.setdefault((framework, configuration['name'], problem, case.system), f'left out from the size {case.size} on: {why}')
 
 
-def ladder_runs(framework, repeats=1, ladder=LADDER):
-    return [{'rtol': rtol, 'atol': rtol * ATOL_RATIO[framework], 'repeats': repeats} for rtol in ladder]
+def ladder_runs(s, framework):
+    ladder = PYREF_LADDER if framework == 'pyref' else SMOKE_LADDER if s.smoke else LADDER
+    return [{'rtol': rtol, 'atol': rtol * ATOL_RATIO[framework], 'repeats': 1} for rtol in ladder]
 
 
 def with_errors(result, reference, relative_first=False):
@@ -391,7 +393,7 @@ def solve_ladder(s, case, framework, configuration, problem, T, tag, reference, 
             return s.cppqed_runs(case, problem, configuration['picture'][problem], T, runs, extra)
         return s.driver(case, framework, configuration, problem, T, runs, f'{tag}.{what}', psi0=psi0)
 
-    ladder = s.unit(case, name + '.ladder', lambda: with_errors(run(ladder_runs(framework), 'ladder'), reference, relative_first))
+    ladder = s.unit(case, name + '.ladder', lambda: with_errors(run(ladder_runs(s, framework), 'ladder'), reference, relative_first))
     solved = [r for r in ladder.get('runs', []) if 'values' in r]
     if not solved or solved[0]['seconds'][-1] > s.time_limit or ladder.get('failure', '').startswith('stopped'):
         s.leave_out_from(framework, configuration, problem, case, (ladder.get('failure') or 'the loosest tolerance took longer than the limit, or failed')[:200])
@@ -520,7 +522,7 @@ def trajectories(s, case, frameworks, master_reference):
                     return s.driver(case, framework, configuration, 'trajectories', T, [{**r, 'seeds': [1], 'norm_tol': 1e-6} for r in runs], 'single-trajectory')
 
                 if s.left_out(framework, configuration, 'trajectories', case) is None:
-                    s.unit(case, name + '.single-trajectory.ladder', lambda: with_errors(single(ladder_runs(framework)), reference))
+                    s.unit(case, name + '.single-trajectory.ladder', lambda: with_errors(single(ladder_runs(s, framework)), reference))
 
 
 # ── the machine ───────────────────────────────────────────────────────────────────────────────────────────────────────

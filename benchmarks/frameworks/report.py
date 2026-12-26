@@ -69,9 +69,23 @@ def timing_cell(units, framework, configuration, problem, accuracy):
     return '—', None
 
 
+def closest_table(units, sizes, problem, dimension):
+    """How close each ladder comes to the reference: the dynamics of every framework is that of the reference if these are small."""
+    rows = []
+    for framework, configuration in names_of(units, f'.{problem}.ladder'):
+        row = [f'{framework} ({configuration})']
+        for size in sizes:
+            ladder = units.get(size, {}).get(f'{framework}.{configuration}.{problem}.ladder')
+            errors = [r['error'] for r in (ladder or {}).get('runs', []) if 'values' in r]
+            row.append('' if ladder is None else f'{min(errors):.1e}' if errors else 'failed' if not ladder.get('left_out') else '> limit')
+        rows.append(row)
+    return ('The smallest error on the ladder of each, against the reference: that the frameworks solve the same problem shows here.\n\n'
+            + table(['', *[f'{size} ({dimension(size)})' for size in sizes]], rows) + '\n')
+
+
 def times_tables(units, sizes, problem, accuracies, dimension):
-    out = ''
-    names = names_of(units, f'.{problem}.ladder')
+    out = closest_table(units, sizes, problem, dimension)
+    names = [name for name in names_of(units, f'.{problem}.ladder') if name[0] != 'pyref']  # the reference driver is not timed
     head = ['', *[f'{size} ({dimension(size)})' for size in sizes]]
     for accuracy in accuracies:
         rows, numbers = [], {}
@@ -84,7 +98,7 @@ def times_tables(units, sizes, problem, accuracies, dimension):
         base = numbers.get(('cppqed', 'default'))
         if base:
             ratios = []
-            for framework in dict.fromkeys(f for f, _ in names if f not in ('cppqed', 'pyref')):
+            for framework in dict.fromkeys(f for f, _ in names if f != 'cppqed'):
                 row = [f'{framework}, its fastest configuration']
                 for k in range(len(sizes)):
                     best = min((numbers[f, c][k] for f, c in names if f == framework and numbers[f, c][k]), default=None)
@@ -105,8 +119,10 @@ def deviation_in_errors(result, reference, reference_sem, accuracy):
     - what the sample cannot see is an event rarer than one in its size, which moves a mean by up to its scale over
       the number of trajectories;
     - the errors of a trajectory add up along it: a hundred times the accuracy between jumps.
-    The unit is the three together, so the figure is about 1 to 4 for a sampler that is right, and grows with the
-    square root of the number of trajectories for one that is off by a fixed amount.
+    The unit is the three together. For a sampler that is right the figure is a few: it is the largest of about a
+    hundred comparisons, and with a few dozen trajectories up to 5 or 6 where a value has rare, large contributions
+    (the square of a thermal photon number). For one that is off by a fixed amount it grows with the square root of
+    the number of trajectories, so a figure in doubt is settled by more of them.
     """
     worst = 0.
     values, sem = result['values'], result['sem']
