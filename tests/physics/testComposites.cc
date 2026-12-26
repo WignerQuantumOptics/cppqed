@@ -350,16 +350,17 @@ TEST_CASE("Two qubits and two modes, as matrices: four subsystems in mixed pictu
 
 TEST_CASE("MultiLevel as matrices: Hamiltonian and propagator together are −iH − ½ΣJ†J, in every picture; with two levels it is the qubit — #101", "[physics][multilevel][picture]")
 {
-  SECTION("four levels, with drives and decays in both directions and a dephasing") {
-    const multilevel::PerLevel<double,4> deltas{{0.,.7,-1.3,2.1}};
+  SECTION("four levels, with drives and decays in both directions, and two levels that dephase") {
+    const multilevel::PerLevel<double,4> deltas{{0.,.7,-1.3,2.1}}, dephasing{{0.,.05,.15,0.}};
     const multilevel::Transitions<dcomp> drives{{0,2,{.6,-.3}},{3,1,{-.2,.9}},{1,2,{.4,.1}}};
-    const multilevel::Transitions<double> decays{{0,2,.4},{1,2,.3},{3,1,.25},{2,2,.15},{0,3,.2}};
+    const multilevel::Transitions<double> decays{{0,2,.4},{1,2,.3},{3,1,.25},{0,3,.2}};
 
-    const std::vector<CMatrix> J{levelsJumps(4,decays)};
+    std::vector<CMatrix> J{levelsJumps(4,decays)}; // the decays, then the phase flips
+    for (const CMatrix& flip : levelsPhaseFlips(4,dephasing)) J.push_back(flip);
     const MasterEquation master{levelsHamiltonian({deltas.begin(),deltas.end()},drives),J};
 
     for (Picture picture : pictures) {
-      const auto [levels,ha,li,ev,ex,descr]=multilevel::make<4>(deltas,drives,decays,json::object{},picture);
+      const auto [levels,ha,li,ev,ex,descr]=multilevel::make<4>(deltas,drives,decays,dephasing,json::object{},picture);
       CAPTURE(pictureName(picture));
       CHECK(levels==4);
       CHECK(ex.spectrum.empty()==(picture==Picture::schrödinger));
@@ -368,13 +369,13 @@ TEST_CASE("MultiLevel as matrices: Hamiltonian and propagator together are −iH
     }
   }
 
-  SECTION("two levels: the Hamiltonian, the propagator and the jumps of Qbit") {
-    const double delta=.8, gamma_m=.4, gamma_p=.05;
+  SECTION("two levels: the Hamiltonian, the propagator and the jumps of Qbit, its dephasing as the phase flip of level 1") {
+    const double delta=.8, gamma_m=.4, gamma_p=.05, gamma_phi=.15;
     const dcomp eta{.3,.2};
 
     for (Picture picture : pictures) {
-      const auto [dimQ,haQ,liQ,evQ,exQ,descrQ]=qbit::make(delta,eta,gamma_m,gamma_p,json::object{},picture);
-      const auto [dimL,haL,liL,evL,exL,descrL]=multilevel::make<2>({{0.,delta}},{{0,1,eta}},{{0,1,gamma_m},{1,0,gamma_p}},json::object{},picture);
+      const auto [dimQ,haQ,liQ,evQ,exQ,descrQ]=qbit::make(delta,eta,gamma_m,gamma_p,gamma_phi,json::object{},picture);
+      const auto [dimL,haL,liL,evL,exL,descrL]=multilevel::make<2>({{0.,delta}},{{0,1,eta}},{{0,1,gamma_m},{1,0,gamma_p}},{{0.,gamma_phi}},json::object{},picture);
 
       CAPTURE(pictureName(picture));
       REQUIRE(exL.spectrum.size()==exQ.spectrum.size());
@@ -392,7 +393,7 @@ TEST_CASE("A three-level system coupled to two modes through lists of pairs of l
   // The layout of an ion with its motion and a cavity: the levels on axis 0, a mode on axis 1 and one on axis 2, each
   // coupled to two transitions. The couplings are lifted over the axes 0 and 1, and 0 and 2.
   const size_t cutoffB=4, cutoffC=3;
-  const multilevel::PerLevel<double,3> deltas{{0.,.9,-1.7}};
+  const multilevel::PerLevel<double,3> deltas{{0.,.9,-1.7}}, dephasing{{.05,0.,.1}};
   const multilevel::Transitions<dcomp> drives{{0,2,{.6,-.3}}}, gB{{0,2,{.9,-.4}},{1,2,{-.3,1.1}}}, gC{{1,2,{.5,.7}},{0,1,{-.8,.2}}};
   const multilevel::Transitions<double> decays{{0,2,.4},{1,2,.3},{0,1,.1}};
 
@@ -406,13 +407,14 @@ TEST_CASE("A three-level system coupled to two modes through lists of pairs of l
 
   std::vector<CMatrix> J;
   for (const CMatrix& j : levelsJumps(3,decays)) J.push_back(onAxis(dims,0,j));
+  for (const CMatrix& j : levelsPhaseFlips(3,dephasing)) J.push_back(onAxis(dims,0,j));
   J.insert(J.end(),{std::sqrt(2*.5*1.2)*b,std::sqrt(2*.5*.2)*b.adjoint(),std::sqrt(2*.8)*c});
 
   const MasterEquation master{H,J};
 
   // the levels in each picture, the modes together in each
   for (Picture pictureL : pictures) for (Picture pictureM : pictures) {
-    const auto [dimL,haL,liL,evL,exL,descrL]=multilevel::make<3>(deltas,drives,decays,json::object{},pictureL);
+    const auto [dimL,haL,liL,evL,exL,descrL]=multilevel::make<3>(deltas,drives,decays,dephasing,json::object{},pictureL);
     const auto [dimB,haB,liB,evB,exB,descrB]=mode::make(cutoffB,1.3,0.,dcomp{.4,.1},.5,.2,json::object{},pictureM);
     const auto [dimC,haC,liC,evC,exC,descrC]=mode::make(cutoffC,-.9,0.,dcomp{-.2,.6},.8,0.,json::object{},pictureM);
 

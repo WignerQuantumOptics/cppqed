@@ -99,33 +99,35 @@ TEST_CASE("Mode: the anti-Hermitian part of H is ½ΣJ†J of the truncated jump
 }
 
 
-TEST_CASE("Qbit: the anti-Hermitian part of H is γ₋|1⟩⟨1| + γ₊|0⟩⟨0|, so d‖ψ‖²/dt = −Σ‖Jψ‖² — #32, #33", "[qbit][qjmc]")
+TEST_CASE("Qbit: the anti-Hermitian part of H is γ₋|1⟩⟨1| + γ₊|0⟩⟨0| + γ_φ, so d‖ψ‖²/dt = −Σ‖Jψ‖² — #32, #33", "[qbit][qjmc]")
 {
-  for (auto [gamma_m,gamma_p] : {std::pair{1.5,0.}, std::pair{1.5,.4}, std::pair{0.,.4}}) {
-    CAPTURE(gamma_m,gamma_p);
-    const auto [dim,ha,li,ev,ex,descr]=qbit::make(2.,dcomp{.7,.2},gamma_m,gamma_p,json::object{},Picture::schrödinger); // detuning and drive are Hermitian
+  for (auto [gamma_m,gamma_p,gamma_phi] : {std::tuple{1.5,0.,0.}, std::tuple{1.5,.4,0.}, std::tuple{0.,.4,0.}, std::tuple{1.5,.4,.25}, std::tuple{0.,0.,.25}}) {
+    CAPTURE(gamma_m,gamma_p,gamma_phi);
+    const auto [dim,ha,li,ev,ex,descr]=qbit::make(2.,dcomp{.7,.2},gamma_m,gamma_p,gamma_phi,json::object{},Picture::schrödinger); // detuning and drive are Hermitian
     checkNormDecay(ha,li,probe(2));
-    CHECK_THAT(normSqrDerivative(ha,level(0,2)), WithinAbs(-2*gamma_p,tol)); // the lower state decays by gain alone
-    CHECK_THAT(normSqrDerivative(ha,level(1,2)), WithinAbs(-2*gamma_m,tol));
+    // the lower state decays by gain, the upper by loss, and both by the dephasing, a jump whose rate is the same in every state
+    CHECK_THAT(normSqrDerivative(ha,level(0,2)), WithinAbs(-2*(gamma_p+gamma_phi),tol));
+    CHECK_THAT(normSqrDerivative(ha,level(1,2)), WithinAbs(-2*(gamma_m+gamma_phi),tol));
   }
 }
 
 
-TEST_CASE("MultiLevel: the anti-Hermitian part of H is Σγ|j⟩⟨j| over the decays from j, so d‖ψ‖²/dt = −Σ‖Jψ‖² — #32, #101", "[multilevel][qjmc]")
+TEST_CASE("MultiLevel: the anti-Hermitian part of H is Σγ|j⟩⟨j| over the decays from j, plus Σγ of the phase flips, so d‖ψ‖²/dt = −Σ‖Jψ‖² — #32, #101", "[multilevel][qjmc]")
 {
-  // decays out of three of the four levels, two of them from the same one, in both directions, and a dephasing;
-  // detunings and drives are Hermitian. In the Schrödinger picture, where the whole Hamiltonian is in `ha`
-  const multilevel::PerLevel<double,4> deltas{{0.,.7,-1.3,2.1}};
+  // decays out of three of the four levels, two of them from the same one, in both directions; two levels that
+  // dephase. Detunings and drives are Hermitian. In the Schrödinger picture, where the whole Hamiltonian is in `ha`
+  const multilevel::PerLevel<double,4> deltas{{0.,.7,-1.3,2.1}}, dephasing{{0.,.05,.15,0.}};
   const multilevel::Transitions<dcomp> drives{{0,2,{.6,-.3}},{1,3,{-.2,.9}}};
-  const multilevel::Transitions<double> decays{{0,2,.4},{1,2,.3},{3,1,.25},{2,2,.15},{0,3,.2}};
+  const multilevel::Transitions<double> decays{{0,2,.4},{1,2,.3},{3,1,.25},{0,3,.2}};
 
-  const auto [levels,ha,li,ev,ex,descr]=multilevel::make<4>(deltas,drives,decays,json::object{},Picture::schrödinger);
-  REQUIRE(li.size()==5);
+  const auto [levels,ha,li,ev,ex,descr]=multilevel::make<4>(deltas,drives,decays,dephasing,json::object{},Picture::schrödinger);
+  REQUIRE(li.size()==6);
   checkNormDecay(ha,li,probe(4));
-  CHECK_THAT(normSqrDerivative(ha,level(0,4)), WithinAbs(0.,tol)); // nothing leaves level 0
-  CHECK_THAT(normSqrDerivative(ha,level(1,4)), WithinAbs(-2*.25,tol));
-  CHECK_THAT(normSqrDerivative(ha,level(2,4)), WithinAbs(-2*(.4+.3+.15),tol));
-  CHECK_THAT(normSqrDerivative(ha,level(3,4)), WithinAbs(-2*.2,tol));
+  // a phase flip comes at the same rate in every state: without the dephasing nothing would leave level 0
+  CHECK_THAT(normSqrDerivative(ha,level(0,4)), WithinAbs(-2*.2,tol));
+  CHECK_THAT(normSqrDerivative(ha,level(1,4)), WithinAbs(-2*(.25+.2),tol));
+  CHECK_THAT(normSqrDerivative(ha,level(2,4)), WithinAbs(-2*(.4+.3+.2),tol));
+  CHECK_THAT(normSqrDerivative(ha,level(3,4)), WithinAbs(-2*(.2+.2),tol));
 }
 
 

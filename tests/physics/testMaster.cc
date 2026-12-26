@@ -120,7 +120,8 @@ TEST_CASE("The superoperator of every Lindblad is JρJ† of its jump — #28", 
   }
 
   SECTION("Qbit") {
-    const auto [dim,ha,li,ev,ex,descr]=qbit::make(2.,dcomp{.7,.2},1.5,.4,json::object{});
+    const auto [dim,ha,li,ev,ex,descr]=qbit::make(2.,dcomp{.7,.2},1.5,.4,.25,json::object{}); // loss, gain and dephasing
+    REQUIRE(li.size()==3);
     for (const auto& l : li) {
       const CMatrix J{matrixOfJump<1>({2},l)}, rho{probeMatrix(2)};
       CAPTURE(l.label);
@@ -129,9 +130,9 @@ TEST_CASE("The superoperator of every Lindblad is JρJ† of its jump — #28", 
   }
 
   SECTION("MultiLevel") {
-    // decays in both directions, two from the same level, and a dephasing
-    const auto [levels,ha,li,ev,ex,descr]=multilevel::make<4>({},{{0,2,{.6,-.3}}},{{0,2,.4},{1,2,.3},{3,1,.25},{2,2,.15},{0,3,.2}},json::object{});
-    REQUIRE(li.size()==5);
+    // decays in both directions, two from the same level, and the phase flips of two levels
+    const auto [levels,ha,li,ev,ex,descr]=multilevel::make<4>({},{{0,2,{.6,-.3}}},{{0,2,.4},{1,2,.3},{3,1,.25},{0,3,.2}},{{0.,.05,.15,0.}},json::object{});
+    REQUIRE(li.size()==6);
     for (const auto& l : li) {
       const CMatrix J{matrixOfJump<1>({4},l)}, rho{probeMatrix(4)};
       CAPTURE(l.label);
@@ -431,5 +432,85 @@ TEST_CASE("Master takes a mode to thermal equilibrium: the Bose–Einstein distr
     CHECK(std::abs(m.values.back()[0]-nTh)<1e-8);
     CHECK(std::abs(m.values.back()[1]-(2*nTh*nTh+nTh))<1e-8);
     checkDefects(m,picture);
+  }
+}
+
+
+TEST_CASE("Dephasing is a phase flip: the coherences decay at 4γ, and no trajectory changes its populations — #101", "[physics][master][qbit][multilevel][ensemble][dephasing]")
+{
+  // v2’s dephasing, the jump √(2γ)(1 − 2|i⟩⟨i|) for level i. Under the master equation the coherence between the
+  // levels i and j decays at 4(γ_i + γ_j) and the populations stay. On a trajectory every jump changes the sign of
+  // one amplitude: the populations stay there as well, and so does the size of every coherence. (The jump onto the
+  // level, which has the same master equation, would end with the whole population in one level.)
+  SECTION("Qbit: the polarization decays at 4γ_φ") {
+    const double delta=.7, gamma_phi=.3, T=2.;
+    const dcomp psi1{.48,.36}; // the amplitude of the upper level
+    const double lower=1-sqrAbs(psi1);
+    const dcomp sigma0{psi1*std::sqrt(lower)};
+
+    const auto expected = [&] (double t) {
+      const dcomp sigma{sigma0*std::exp(dcomp{-4*gamma_phi,delta}*t)};
+      return std::vector<double>{lower,sigma.real(),sigma.imag()};
+    };
+
+    for (Picture picture : pictures) {
+      const auto [dim,ha,li,ev,ex,descr]=qbit::make(delta,0.,0.,0.,gamma_phi,json::object{},picture);
+      REQUIRE(li.size()==1);
+      const Integrated m{integrate<1>(ha,li,ev,ex,DensityOperator<1>{qbit::init(psi1)},DeterministicRun{T,.1})};
+      std::vector<std::vector<double>> reference;
+      for (double t : m.times) reference.push_back(expected(t));
+      CAPTURE(pictureName(picture));
+      CHECK(deviation(m.values,reference)<1e-7);
+      checkDefects(m,picture);
+    }
+
+    const auto [dim,ha,li,ev,ex,descr]=qbit::make(delta,0.,0.,0.,gamma_phi,json::object{});
+
+    // a single trajectory, with its jumps
+    const Sampled s{sample<1>(ha,li,ev,ex,qbit::init(psi1),Run{10.,.5})};
+    double population=0, coherence=0;
+    for (const auto& v : s.values) {population=std::max(population,std::abs(v[0]-lower)); coherence=std::max(coherence,std::abs(std::abs(dcomp{v[1],v[2]})-std::abs(sigma0)));}
+    CAPTURE(s.jumps,population,coherence);
+    CHECK(s.jumps>2);
+    CHECK(population<1e-9);
+    CHECK(coherence<1e-9);
+
+    // and the average of trajectories has the polarization of the master equation
+    Run r{T,.25,1e-6,1e-12};
+    const Averaged avr{ensemble<1>(ha,li,ev,ex,qbit::init(psi1),r,400)};
+    std::vector<std::vector<double>> reference;
+    for (double t : avr.times) reference.push_back(expected(t));
+    const auto [inErrors,error]=physics::deviation(avr,reference);
+    CAPTURE(inErrors,error,avr.jumps);
+    CHECK(inErrors<5.);
+  }
+
+  SECTION("MultiLevel: the coherence between two levels decays at four times the sum of their rates") {
+    const multilevel::PerLevel<double,3> deltas{{0.,.5,-.8}}, dephasing{{.1,0.,.25}};
+    const std::vector<dcomp> amplitudes{{.6,0.},{.48,.36},{0.,.52915026221291812}}; // of norm 1
+    const double T=1.5;
+
+    for (Picture picture : pictures) {
+      const auto [levels,ha,li,ev,ex,descr]=multilevel::make<3>(deltas,{},{},dephasing,json::object{},picture);
+      REQUIRE(li.size()==2);
+      const Integrated m{integrate<1>(ha,li,ev,ex,DensityOperator<1>{multilevel::init(amplitudes)},DeterministicRun{T,.25})};
+
+      double populations=0, coherences=0;
+      for (const auto& v : m.values) for (size_t k=0; k<3; ++k) populations=std::max(populations,std::abs(v[k]-sqrAbs(amplitudes[k])));
+      for (size_t i=0; i<3; ++i) for (size_t j=0; j<3; ++j) if (i!=j)
+        coherences=std::max(coherences,std::abs(m.rho(i,j)-amplitudes[i]*std::conj(amplitudes[j])*std::exp(dcomp{-4*(dephasing[i]+dephasing[j]),deltas[i]-deltas[j]}*T)));
+      CAPTURE(pictureName(picture),populations,coherences);
+      CHECK(populations<1e-7);
+      CHECK(coherences<1e-7);
+      checkDefects(m,picture);
+    }
+
+    const auto [levels,ha,li,ev,ex,descr]=multilevel::make<3>(deltas,{},{},dephasing,json::object{});
+    const Sampled s{sample<1>(ha,li,ev,ex,multilevel::init(amplitudes),Run{10.,.5})};
+    double populations=0;
+    for (const auto& v : s.values) for (size_t k=0; k<3; ++k) populations=std::max(populations,std::abs(v[k]-sqrAbs(amplitudes[k])));
+    CAPTURE(s.jumps,populations);
+    CHECK(s.jumps>2);
+    CHECK(populations<1e-9);
   }
 }

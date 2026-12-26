@@ -82,15 +82,21 @@ TimeIndependentJump<1> sigma_zJump(double gamma_phi);
 
 TimeIndependentSuperoperator<1> sigmaSuperoperator(double gamma_m);
 TimeIndependentSuperoperator<1> sigmaPlusSuperoperator(double gamma_p);
-TimeIndependentSuperoperator<1> sigma_zSuperoperator(double gamma_p);
+TimeIndependentSuperoperator<1> sigma_zSuperoperator(double gamma_phi);
 
 TimeIndependentRate<1> sigmaRate(double gamma_m);
 TimeIndependentRate<1> sigmaPlusRate(double gamma_p);
-/*TimeIndependentRate<1> sigma_zRate(double gamma_p);*/
+TimeIndependentRate<1> sigma_zRate(double gamma_phi);
 
 inline Lindblad<1> loss(double gamma_m) {return {"loss", sigmaJump(gamma_m), sigmaRate(gamma_m), sigmaSuperoperator(gamma_m)};}
 inline Lindblad<1> gain(double gamma_p) {return {"gain", sigmaPlusJump(gamma_p), sigmaPlusRate(gamma_p), sigmaPlusSuperoperator(gamma_p)};}
-// Lindblad<1> dephasing(double gamma_phi) {return {"dephasing", sigma_zJump(gamma_phi), sigma_zRate(gamma_phi), sigma_zSuperoperator(gamma_phi)};}
+
+/// Dephasing as a phase flip: the jump √(2γ_φ)(|0⟩⟨0| − |1⟩⟨1|)
+/**
+ * It leaves the populations as they are, on each trajectory, and takes the polarization to zero at the rate 4γ_φ.
+ * Its rate, 2γ_φ‖ψ‖², doesn’t depend on the state, and ½J†J = γ_φ on both levels, which the Hamiltonian has to have (#32).
+ */
+inline Lindblad<1> dephasing(double gamma_phi) {return {"dephasing", sigma_zJump(gamma_phi), sigma_zRate(gamma_phi), sigma_zSuperoperator(gamma_phi)};}
 
 
 /// The population of the lower state, and the polarization ⟨σ⟩ = ρ₁₀
@@ -108,31 +114,44 @@ inline constexpr auto expectationValues = [] (lazy_density_operator<1> auto rho)
 /**
  * Returns (dimension, Hamiltonian, Liouvillian, expectation values, exact propagator, description). The Hamiltonian is
  * in the picture of the propagator: the two belong together, and go to the trajectory together.
+ *
+ * The part of the decay that is proportional to the identity is γ₊ of the gain and γ_φ of the dephasing.
  */
-inline auto make(dcomp z, dcomp eta, double gamma_m, double gamma_p/*, double gamma_phi*/, const json::object& descr, Picture picture=Picture::interaction)
+inline auto make(dcomp z, dcomp eta, double gamma_m, double gamma_p, double gamma_phi, const json::object& descr, Picture picture=Picture::interaction)
 {
   Liouvillian<1> liouvillian;
 
   if (gamma_m) liouvillian.push_back(loss(gamma_m));
   if (gamma_p) liouvillian.push_back(gain(gamma_p));
-  // if (gamma_phi) liouvillian.emplace(dephasing(gamma_phi));
+  if (gamma_phi) liouvillian.push_back(dephasing(gamma_phi));
 
-  auto [ha,ex]=hamiltonian(z,eta,gamma_p,picture);
+  auto [ha,ex]=hamiltonian(z,eta,gamma_p+gamma_phi,picture);
 
   return std::make_tuple(2, ha, liouvillian, expectationValues, std::move(ex), descr);
 }
 
+/// Without dephasing
+inline auto make(dcomp z, dcomp eta, double gamma_m, double gamma_p, const json::object& descr, Picture picture=Picture::interaction)
+{
+  return make(z,eta,gamma_m,gamma_p,0.,descr,picture);
+}
+
+
+inline auto make(double delta, dcomp eta, double gamma_m, double gamma_p, double gamma_phi, const json::object& descr, Picture picture=Picture::interaction)
+{
+  return make(dcomp{gamma_m-gamma_p,-delta},eta,gamma_m,gamma_p,gamma_phi,descr,picture);
+}
 
 inline auto make(double delta, dcomp eta, double gamma_m, double gamma_p, const json::object& descr, Picture picture=Picture::interaction)
 {
-  return make(dcomp{gamma_m-gamma_p,-delta},eta,gamma_m,gamma_p,descr,picture);
+  return make(delta,eta,gamma_m,gamma_p,0.,descr,picture);
 }
 
 
 
 struct Pars : ::parameters::JSONizable
 {
-  double delta, gamma_m, gamma_p;
+  double delta, gamma_m, gamma_p, gamma_phi;
   dcomp eta, init;
   std::string picture;
 
@@ -145,6 +164,7 @@ struct Pars : ::parameters::JSONizable
       _("eta","drive",0.,eta),
       _("gamma_m","decay rate",10.,gamma_m),
       _("gamma_p","gain rate",0.,gamma_p),
+      _("gamma_phi","dephasing rate (a phase flip: the polarization decays at four times this)",0.,gamma_phi),
       _("picture","what the exact propagator takes: IP (detuning and decay), UIP (detuning) or Sch (nothing)",defaultPicture,picture),
       _("init","initial condition",dcomp(0.),init,noJSON));
   }
@@ -161,7 +181,7 @@ inline StateVector<1> init(const Pars& p) {return init(p.init);}
 
 inline auto make(const Pars& p)
 {
-  return make(p.delta,p.eta,p.gamma_m,p.gamma_p,p.jsonize(),parsePicture(p.picture));
+  return make(p.delta,p.eta,p.gamma_m,p.gamma_p,p.gamma_phi,p.jsonize(),parsePicture(p.picture));
 }
 
 

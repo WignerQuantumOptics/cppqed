@@ -6,8 +6,9 @@
  *
  *     H = −Σ_k δ_k |k⟩⟨k| + i Σ_drives ( η |j⟩⟨i| − η* |i⟩⟨j| )
  *
- * and each decay is a jump operator √(2γ) |i⟩⟨j|. With two levels this is the qubit of Qbit.h: δ₀ = 0, a drive
- * (0,1,η), a loss (0,1,γ₋) and a gain (1,0,γ₊).
+ * and each decay is a jump operator √(2γ) |i⟩⟨j|. A level can dephase as well: a phase flip, the jump operator
+ * √(2γ)(1 − 2|i⟩⟨i|). With two levels this is the qubit of Qbit.h: δ₀ = 0, a drive (0,1,η), a loss (0,1,γ₋),
+ * a gain (1,0,γ₊), and its dephasing as the phase flip of level 1.
  *
  * - **The number of levels is a compile-time parameter**, `N` of `make`, `Pars` and `expectationValues`: it is what the
  *   level scheme is, and it is the dimension of an axis that can become a compile-time one (#65). What is streamed
@@ -172,19 +173,31 @@ MultiDiagonal sigma(size_t levels, size_t i, size_t j);
 /** Throws if a drive names a level that doesn’t exist, or the same level twice. */
 MultiDiagonal hamiltonian(const std::vector<dcomp>& z, const Transitions<dcomp>& drives);
 
-/// The same from the detunings and the decays: z_k = −iδ_k + Σ γ of the decays that leave level k
+/// The same from the detunings, the decays and the dephasing: z_k = −iδ_k + Σ γ of the decays that leave level k + Σ γ of all the phase flips
 /**
  * This is the full ½ΣJ†J of the jump operators, which the integrating quantum-jump algorithm relies on
- * (d‖ψ‖²/dt = −Σ‖Jψ‖², #32): a decay (i,j,γ) has J†J = 2γ|j⟩⟨j|.
+ * (d‖ψ‖²/dt = −Σ‖Jψ‖², #32): a decay (i,j,γ) has J†J = 2γ|j⟩⟨j|, and a phase flip of the rate γ has J†J = 2γ on
+ * every level. `dephasing` has a value for each level, or is empty.
  */
-MultiDiagonal hamiltonian(const std::vector<double>& deltas, const Transitions<dcomp>& drives, const Transitions<double>& decays);
+MultiDiagonal hamiltonian(const std::vector<double>& deltas, const Transitions<dcomp>& drives, const Transitions<double>& decays,
+                          const std::vector<double>& dephasing={});
 
 
-/// The jump √(2γ)|i⟩⟨j| of the decay (i,j,γ) from level j to level i. With i = j it is a dephasing of the level
+/// The jump √(2γ)|i⟩⟨j| of the decay (i,j,γ) from level j to level i
+/** Throws for a level that doesn’t exist, for i = j (the dephasing of a level is `phaseFlip`), and for a negative rate. */
 Lindblad<1> decay(size_t levels, Transition<double> t);
 
-/// One Lindblad for each decay of nonzero rate. Throws for a level that doesn’t exist, and for a negative rate
-Liouvillian<1> liouvillian(size_t levels, const Transitions<double>& decays);
+/// The dephasing of level i as v2 had it: the jump √(2γ)(1 − 2|i⟩⟨i|), which flips the sign of the level’s amplitude
+/**
+ * It leaves every population as it is, on each trajectory, and takes the coherence between level i and any other
+ * level to zero at the rate 4γ. Its rate, 2γ‖ψ‖², doesn’t depend on the state. (The jump √(8γ)|i⟩⟨i| would give the
+ * same master equation, but a trajectory that a jump takes to level i for good.)
+ */
+Lindblad<1> phaseFlip(size_t levels, size_t i, double gamma);
+
+/// One Lindblad for each decay, then one for each phase flip, of those with a nonzero rate
+/** `dephasing` has the rate of the phase flip of each level, or is empty. Throws as `decay` and `phaseFlip` do. */
+Liouvillian<1> liouvillian(size_t levels, const Transitions<double>& decays, const std::vector<double>& dephasing={});
 
 
 namespace details {
@@ -220,18 +233,27 @@ inline constexpr auto expectationValues = [] (lazy_density_operator<1> auto rho)
  * frequency of its own.
  */
 template <size_t N>
+auto make(const PerLevel<double,N>& deltas, const Transitions<dcomp>& drives, const Transitions<double>& decays, const PerLevel<double,N>& dephasing,
+          json::object descr, Picture picture=Picture::interaction)
+{
+  const std::vector<double> flips(dephasing.begin(),dephasing.end());
+  auto [ha,ex]=inPicture(hamiltonian(std::vector<double>(deltas.begin(),deltas.end()),drives,decays,flips),picture);
+
+  return std::make_tuple( N, std::move(ha), liouvillian(N,decays,flips), expectationValues<N>, std::move(ex), std::move(descr) );
+}
+
+/// Without dephasing
+template <size_t N>
 auto make(const PerLevel<double,N>& deltas, const Transitions<dcomp>& drives, const Transitions<double>& decays, json::object descr, Picture picture=Picture::interaction)
 {
-  auto [ha,ex]=inPicture(hamiltonian(std::vector<double>(deltas.begin(),deltas.end()),drives,decays),picture);
-
-  return std::make_tuple( N, std::move(ha), liouvillian(N,decays), expectationValues<N>, std::move(ex), std::move(descr) );
+  return make<N>(deltas,drives,decays,PerLevel<double,N>{},std::move(descr),picture);
 }
 
 
 template <size_t N>
 struct Pars : ::parameters::JSONizable
 {
-  PerLevel<double,N> deltas;
+  PerLevel<double,N> deltas, gamma_parallel;
   Transitions<dcomp> etas;
   Transitions<double> gammas;
   PerLevel<dcomp,N> init;
@@ -246,6 +268,7 @@ struct Pars : ::parameters::JSONizable
       _("deltas","detuning of each level: d0,d1,...",PerLevel<double,N>{},deltas),
       _("etas","drives: (i,j,eta),... for H = i(eta|j><i| - h.c.), or none",Transitions<dcomp>{},etas),
       _("gammas","decays: (i,j,gamma),... for the jump sqrt(2 gamma)|i><j| from level j to level i, or none",Transitions<double>{},gammas),
+      _("gamma_parallel","dephasing of each level, as a phase flip: g0,g1,...",PerLevel<double,N>{},gamma_parallel),
       _("picture","what the exact propagator takes: IP (detunings and decay), UIP (detunings) or Sch (nothing)",defaultPicture,picture),
       _("init","initial amplitude of each level: c0,c1,... (normalized by the trajectory)",lowest,init,noJSON));
   }
@@ -256,7 +279,7 @@ struct Pars : ::parameters::JSONizable
 template <size_t N>
 auto make(const Pars<N>& p)
 {
-  return make<N>(p.deltas,p.etas,p.gammas,p.jsonize(),parsePicture(p.picture));
+  return make<N>(p.deltas,p.etas,p.gammas,p.gamma_parallel,p.jsonize(),parsePicture(p.picture));
 }
 
 

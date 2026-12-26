@@ -216,6 +216,18 @@ inline std::vector<CVector> closedEvolution(const CMatrix& H, const CVector& psi
   return res;
 }
 
+/// The phase flips √(2γ)(1 − 2|i⟩⟨i|) of the levels of a system of `dim` levels, those of nonzero rate; `dephasing` has γ for each level
+inline std::vector<CMatrix> levelsPhaseFlips(size_t dim, const auto& dephasing)
+{
+  std::vector<CMatrix> res;
+  size_t i=0;
+  for (double gamma : dephasing) {
+    if (gamma) res.push_back(std::sqrt(2.*gamma)*(identity(dim)-2.*ketBra(dim,i,i)));
+    ++i;
+  }
+  return res;
+}
+
 /// An operator of one subsystem in a system with the given dimensions: Kronecker products with identities, axis 0 fastest
 inline CMatrix onAxis(const std::vector<size_t>& dims, size_t axis, const CMatrix& op)
 {

@@ -31,6 +31,19 @@ TimeIndependentRate<1> qbit::sigmaRate(double gamma_m) {return [=] (StateVectorC
 TimeIndependentRate<1> qbit::sigmaPlusRate(double gamma_p) {return [=] (StateVectorConstView<1> psi) {return 2.*gamma_p*sqrAbs(psi(0));}; }
 
 
+TimeIndependentRate<1> qbit::sigma_zRate(double gamma_phi) {return [=] (StateVectorConstView<1> psi) {return 2.*gamma_phi*(sqrAbs(psi(0))+sqrAbs(psi(1)));}; }
+
+
+/// Adds JρJ† of the phase flip: 2γ_φ ρ, with the sign of the two coherences changed
+TimeIndependentSuperoperator<1> qbit::sigma_zSuperoperator(double gamma_phi)
+{
+  return [=] (DensityOperatorConstView<1> rho, DensityOperatorView<1> drhodt) {
+    drhodt(0,0)+=2.*gamma_phi*rho(0,0); drhodt(1,1)+=2.*gamma_phi*rho(1,1);
+    drhodt(0,1)-=2.*gamma_phi*rho(0,1); drhodt(1,0)-=2.*gamma_phi*rho(1,0);
+  };
+}
+
+
 
 qbit::multidiagonal::MultiDiagonal qbit::multidiagonal::splus() {return md::diagonal(-1,{1.});} // σ⁺ = |1⟩⟨0|: lower
 

@@ -249,12 +249,12 @@ TEST_CASE("A Λ atom on two-photon resonance: the dark state doesn’t evolve, a
 
 TEST_CASE("A Λ atom in a driven, lossy cavity, with every decay: the average of trajectories, and Master, follow the master equation — #101", "[physics][multilevel][jaynescummings][ensemble][master]")
 {
-  // The multilevel system, its coupling to a mode through a list, and their jumps, near resonance, where nothing can
-  // be eliminated. The reference knows of none of this: Kronecker products of dense matrices.
+  // The multilevel system, its coupling to a mode through a list, and their jumps, with the dephasing of two levels,
+  // near resonance, where nothing can be eliminated. The reference knows of none of this: Kronecker products of dense matrices.
   const size_t cutoff=5;
-  const PerLevel<double,3> deltas{{0.,.4,-1.1}};
+  const PerLevel<double,3> deltas{{0.,.4,-1.1}}, dephasing{{0.,.2,.05}};
   const Transitions<dcomp> drives{{0,2,{1.3,-.4}}}, gs{{1,2,{1.1,.6}},{0,1,{-.3,.2}}};
-  const Transitions<double> decays{{0,2,.5},{1,2,.3},{0,1,.1},{1,1,.2}};
+  const Transitions<double> decays{{0,2,.5},{1,2,.3},{0,1,.1}};
   const double deltaM=-.6, kappa=.7, nTh=.1;
   const dcomp etaM{.5,-.3};
 
@@ -266,6 +266,7 @@ TEST_CASE("A Λ atom in a driven, lossy cavity, with every decay: the average of
   for (const auto& [i,j,g] : gs) H+=coupling(onAxis(dims,0,ketBra(3,i,j)),a,g);
   std::vector<CMatrix> J;
   for (const CMatrix& j : levelsJumps(3,decays)) J.push_back(onAxis(dims,0,j));
+  for (const CMatrix& j : levelsPhaseFlips(3,dephasing)) J.push_back(onAxis(dims,0,j));
   J.insert(J.end(),{std::sqrt(2*kappa*(nTh+1))*a,std::sqrt(2*kappa*nTh)*a.adjoint()});
   const MasterEquation master{H,J};
 
@@ -280,7 +281,7 @@ TEST_CASE("A Λ atom in a driven, lossy cavity, with every decay: the average of
   };
 
   const auto system = [&] (Picture picture) {
-    auto [levels,haL,liL,evL,exL,descrL]=multilevel::make<3>(deltas,drives,decays,json::object{},picture);
+    auto [levels,haL,liL,evL,exL,descrL]=multilevel::make<3>(deltas,drives,decays,dephasing,json::object{},picture);
     auto [dimM,haM,liM,evM,exM,descrM]=mode::make(cutoff,deltaM,0.,etaM,kappa,nTh,json::object{},picture);
 
     Broadcaster<2,0> bL{psi.extents};

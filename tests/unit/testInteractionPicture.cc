@@ -285,14 +285,14 @@ TEST_CASE("The Hamiltonian of a subsystem split for a picture: each part of it i
 
   SECTION("MultiLevel, with detunings and decays that have no regularity") {
     const size_t levels=4;
-    const std::vector<double> deltas{0.,.7,-1.3,2.1};
+    const std::vector<double> deltas{0.,.7,-1.3,2.1}, dephasing{0.,.05,.15,0.}; // the phase flips add 0.2 to the decay of every level
     const multilevel::Transitions<dcomp> drives{{0,2,{.6,-.3}},{1,3,{-.2,.9}},{1,2,{.4,.1}}};
-    const multilevel::Transitions<double> decays{{0,2,.4},{1,2,.3},{3,1,.25},{2,2,.15}};
+    const multilevel::Transitions<double> decays{{0,2,.4},{1,2,.3},{3,1,.25}};
 
-    const CMatrix H{matrixOf<1>({levels},multilevel::hamiltonian(deltas,drives,decays),0.)};
+    const CMatrix H{matrixOf<1>({levels},multilevel::hamiltonian(deltas,drives,decays,dephasing),0.)};
 
     for (Picture picture : {Picture::interaction,Picture::unitaryInteraction,Picture::schrödinger}) {
-      const auto [term,ex]=inPicture(multilevel::hamiltonian(deltas,drives,decays),picture);
+      const auto [term,ex]=inPicture(multilevel::hamiltonian(deltas,drives,decays,dephasing),picture);
       const Spectrum& lambda{ex.spectrum};
 
       CAPTURE(int(picture));
@@ -303,14 +303,14 @@ TEST_CASE("The Hamiltonian of a subsystem split for a picture: each part of it i
       CHECK(largest(generator-H)<1e-14);
 
       if (picture==Picture::interaction) {
-        // the propagator has the detuning and the decay of each level: on level 2, γ = .4 + .3 + .15 and δ = −1.3
+        // the propagator has the detuning and the decay of each level: on level 2, γ = .4 + .3 + .2 and δ = −1.3
         CHECK(matrixOf<1>({levels},term,0.).diagonal().cwiseAbs().maxCoeff()==0.);
-        CHECK(std::abs(lambda[2]-dcomp{.85,1.3})<1e-14);
-        CHECK(std::abs(lambda[0])==0.);
+        CHECK(std::abs(lambda[2]-dcomp{.9,1.3})<1e-14);
+        CHECK(std::abs(lambda[0]-.2)<1e-14);
       }
       if (picture==Picture::unitaryInteraction) {
         for (dcomp l : lambda) CHECK(l.real()==0.);
-        CHECK(std::abs(matrixOf<1>({levels},term,0.)(2,2)+.85)<1e-14);
+        CHECK(std::abs(matrixOf<1>({levels},term,0.)(2,2)+.9)<1e-14);
       }
 
       // each drive has a frequency of its own: the difference of the two levels it connects

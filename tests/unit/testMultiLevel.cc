@@ -104,20 +104,22 @@ TEST_CASE("MultiLevel: lists of transitions and values for each level as paramet
     // the defaults: no detuning, no drive, no decay, and the lowest level
     CHECK(p.etas.empty()); CHECK(p.gammas.empty()); CHECK(p.init[0]==1.); CHECK(p.init[1]==0.); CHECK(p.deltas[2]==0.);
 
-    const char* const argv[]{"test","--deltasA","0,0,-1000","--etasA","(0,2,(6,5)),(1,2,(-3,2))","--gammasA","(0,2,.01)(1,2,.005)","--initA","0,(0,1),0","--pictureA","UIP"};
+    const char* const argv[]{"test","--deltasA","0,0,-1000","--etasA","(0,2,(6,5)),(1,2,(-3,2))","--gammasA","(0,2,.01)(1,2,.005)","--gamma_parallelA","0,.05,.1","--initA","0,(0,1),0","--pictureA","UIP"};
     parse(op,std::size(argv),argv);
 
     CHECK(p.deltas[2]==-1000.);
     CHECK(p.etas==Transitions<dcomp>{{0,2,{6.,5.}},{1,2,{-3.,2.}}});
     CHECK(p.gammas==Transitions<double>{{0,2,.01},{1,2,.005}});
+    CHECK(p.gamma_parallel[2]==.1);
     CHECK(p.init[1]==dcomp{0.,1.});
 
     // the initial condition is not part of the description
-    CHECK(json::serialize(p.jsonize())==R"({"######":"MultiLevel","deltas":[0E0,0E0,-1E3],"etas":[[0,2,[6E0,5E0]],[1,2,[-3E0,2E0]]],"gammas":[[0,2,1E-2],[1,2,5E-3]],"picture":"UIP"})");
+    CHECK(json::serialize(p.jsonize())==R"({"######":"MultiLevel","deltas":[0E0,0E0,-1E3],"etas":[[0,2,[6E0,5E0]],[1,2,[-3E0,2E0]]],"gammas":[[0,2,1E-2],[1,2,5E-3]],"gamma_parallel":[0E0,5E-2,1E-1],"picture":"UIP"})");
 
     const auto [levels,ha,li,ev,ex,descr]=multilevel::make(p);
     CHECK(levels==3);
-    CHECK(li.size()==2);
+    REQUIRE(li.size()==4); // the two decays, and the phase flips of the two levels that dephase
+    CHECK(li[2].label=="phase flip 1");
     CHECK(ex.spectrum.size()==3);
     CHECK(multilevel::init(p).extents[0]==3);
   }
@@ -140,18 +142,19 @@ TEST_CASE("MultiLevel: σ_ij = |i⟩⟨j|, and the Hamiltonian from the detuning
   }
 
   // drives between neighbouring levels and far ones, written from either side; decays in both directions, two from
-  // the same level, two with the same offset (which share a diagonal), and a dephasing
-  const std::vector<double> deltas{0.,.7,-1.3,2.1,-.4};
+  // the same level, two with the same offset (which share a diagonal); and three levels that dephase
+  const std::vector<double> deltas{0.,.7,-1.3,2.1,-.4}, dephasing{0.,.05,.15,0.,.1};
   const Transitions<dcomp> drives{{0,2,{.6,-.3}},{3,1,{-.2,.9}},{3,4,{.5,.5}},{1,2,{.1,.8}}};
-  const Transitions<double> decays{{0,2,.4},{1,2,.3},{4,3,.25},{2,2,.15},{1,3,.2}};
+  const Transitions<double> decays{{0,2,.4},{1,2,.3},{4,3,.25},{1,3,.2}};
 
   CMatrix H{CMatrix::Zero(levels,levels)}, halfSumJdaggerJ{CMatrix::Zero(levels,levels)};
   for (size_t k=0; k<levels; ++k) H(k,k)=-deltas[k];
   for (const auto& [i,j,eta] : drives) H+=1i*(eta*ketBra(levels,j,i)-std::conj(eta)*ketBra(levels,i,j));
   for (const auto& [i,j,gamma] : decays) halfSumJdaggerJ+=gamma*ketBra(levels,j,j); // J = √(2γ)|i⟩⟨j|
+  for (double gamma : dephasing) halfSumJdaggerJ+=gamma*CMatrix::Identity(levels,levels); // J = √(2γ)(1 − 2|i⟩⟨i|), whose square is 2γ
 
   CHECK((H-H.adjoint()).norm()<tol);
-  CHECK((densify(multilevel::hamiltonian(deltas,drives,decays),levels)-(-1i*H-halfSumJdaggerJ)).norm()<tol);
+  CHECK((densify(multilevel::hamiltonian(deltas,drives,decays,dephasing),levels)-(-1i*H-halfSumJdaggerJ)).norm()<tol);
 }
 
 
@@ -199,7 +202,13 @@ TEST_CASE("MultiLevel: a transition that names a level the system doesn’t have
   const auto [levels,ha,li,ev,ex,descr]=multilevel::make<3>(deltas,{{0,2,{0.,0.}}},{{0,2,0.},{1,2,.5}},json::object{},Picture::schrödinger);
   CHECK(li.size()==1);
   CHECK(li[0].label=="decay 2->1");
-  CHECK(multilevel::decay(3,{1,1,.5}).label=="dephasing 1");
+
+  // a decay needs two levels: the dephasing of a level is a phase flip, with a rate for each level
+  CHECK_THROWS_AS(multilevel::decay(3,{1,1,.5}),std::invalid_argument);
+  CHECK(multilevel::phaseFlip(3,1,.5).label=="phase flip 1");
+  CHECK_THROWS_AS(multilevel::phaseFlip(3,3,.5),std::out_of_range);
+  CHECK_THROWS_AS(multilevel::make<3>(deltas,{},{},{{0.,-.1,0.}},json::object{}),std::invalid_argument);
+  CHECK_THROWS_AS(multilevel::liouvillian(3,{},{.1,.2}),std::invalid_argument); // a value for each level
 
   // the coupling to a mode checks its pairs of levels the same way, and the propagator it is given
   const auto [cutoff,haM,liM,evM,exM,descrM]=mode::make(4,0.,0.,0.,1.,0.,json::object{});

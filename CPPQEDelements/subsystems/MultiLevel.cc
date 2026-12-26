@@ -53,12 +53,17 @@ multilevel::MultiDiagonal multilevel::hamiltonian(const std::vector<dcomp>& z, c
 }
 
 
-multilevel::MultiDiagonal multilevel::hamiltonian(const std::vector<double>& deltas, const Transitions<dcomp>& drives, const Transitions<double>& decays)
+multilevel::MultiDiagonal multilevel::hamiltonian(const std::vector<double>& deltas, const Transitions<dcomp>& drives, const Transitions<double>& decays,
+                                                  const std::vector<double>& dephasing)
 {
   const size_t levels=deltas.size();
+  if (!dephasing.empty() && dephasing.size()!=levels) throw std::invalid_argument("MultiLevel: the dephasing has to have a value for each level");
+
+  double flips=0; // ½J†J = γ on every level, for each phase flip
+  for (double gamma : dephasing) flips+=gamma;
 
   std::vector<dcomp> z(levels);
-  for (size_t k=0; k<levels; ++k) z[k]=dcomp{0.,-deltas[k]};
+  for (size_t k=0; k<levels; ++k) z[k]=dcomp{flips,-deltas[k]};
   for (const auto& t : decays) {
     checkLevels(levels,t,"decay");
     z[t.j]+=t.value; // ½J†J = γ|j⟩⟨j|
@@ -71,13 +76,14 @@ multilevel::MultiDiagonal multilevel::hamiltonian(const std::vector<double>& del
 Lindblad<1> multilevel::decay(size_t levels, Transition<double> t)
 {
   checkLevels(levels,t,"decay");
+  if (t.i==t.j) throw std::invalid_argument("MultiLevel: the decay ("+std::to_string(t.i)+","+std::to_string(t.j)+") needs two levels (the dephasing of a level is a phase flip: gamma_parallel)");
   if (t.value<0.) throw std::invalid_argument("MultiLevel: the decay ("+std::to_string(t.i)+","+std::to_string(t.j)+") has a negative rate");
 
   const size_t i=t.i, j=t.j;
   const double rate=2.*t.value;
 
   return {
-    .label{i==j ? "dephasing "+std::to_string(i) : "decay "+std::to_string(j)+"->"+std::to_string(i)},
+    .label{"decay "+std::to_string(j)+"->"+std::to_string(i)},
     .jump{ [=] (StateVectorView<1> psi) {
       const dcomp moved{std::sqrt(rate)*psi(j)};
       for (size_t k=0; k<psi.extents[0]; ++k) psi(k)=0.;
@@ -89,12 +95,42 @@ Lindblad<1> multilevel::decay(size_t levels, Transition<double> t)
 }
 
 
-Liouvillian<1> multilevel::liouvillian(size_t levels, const Transitions<double>& decays)
+Lindblad<1> multilevel::phaseFlip(size_t levels, size_t i, double gamma)
 {
+  if (i>=levels) throw std::out_of_range("multilevel::phaseFlip: level "+std::to_string(i)+" of "+std::to_string(levels));
+  if (gamma<0.) throw std::invalid_argument("MultiLevel: the dephasing of level "+std::to_string(i)+" has a negative rate");
+
+  const double rate=2.*gamma;
+
+  return {
+    .label{"phase flip "+std::to_string(i)},
+    .jump{ [=] (StateVectorView<1> psi) {
+      for (size_t k=0; k<psi.extents[0]; ++k) psi(k)*=(k==i ? -1. : 1.)*std::sqrt(rate);
+    }},
+    .rate{ [=] (StateVectorConstView<1> psi) { // J†J = 2γ: the rate is that times the norm
+      double res=0;
+      for (size_t k=0; k<psi.extents[0]; ++k) res+=sqrAbs(psi(k));
+      return rate*res;
+    }},
+    .superoperator{ [=] (DensityOperatorConstView<1> rho, DensityOperatorView<1> drhodt) { // JρJ†: the elements between level i and the others change sign
+      for (size_t m=0; m<rho.extents[0]; ++m) for (size_t n=0; n<rho.extents[1]; ++n) drhodt(m,n)+=((m==i)!=(n==i) ? -rate : rate)*rho(m,n);
+    }}
+  };
+}
+
+
+Liouvillian<1> multilevel::liouvillian(size_t levels, const Transitions<double>& decays, const std::vector<double>& dephasing)
+{
+  if (!dephasing.empty() && dephasing.size()!=levels) throw std::invalid_argument("MultiLevel: the dephasing has to have a value for each level");
+
   Liouvillian<1> res;
   for (const auto& t : decays) {
     Lindblad<1> l{decay(levels,t)}; // checks the transition also when its rate is zero
     if (t.value) res.push_back(std::move(l));
+  }
+  for (size_t i=0; i<dephasing.size(); ++i) {
+    Lindblad<1> l{phaseFlip(levels,i,dephasing[i])};
+    if (dephasing[i]) res.push_back(std::move(l));
   }
   return res;
 }
