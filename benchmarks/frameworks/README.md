@@ -6,9 +6,11 @@ directory has the suite that measures it ([#80](https://github.com/WignerQuantum
 systems, a driver for each framework, the script that runs a session, and the script that makes the tables.
 
 **State, 2026-12-26.** The suite is written, and no session has been run yet.
-- Tried on the development machine: the C++QED executables, the definition of every system (each agrees with the
-  operators that its executable applies, element by element, to 1e-14), the whole procedure of a session with C++QED
-  and the reference driver, and the bundle that carries it to another machine.
+- Tried on the development machine: the C++QED executables; the definition of every system (each agrees with the
+  operators that its executable applies, element by element, to 1e-14); the whole procedure of a session with C++QED
+  and the reference driver, in which the two agree to 1e-10 in every system, for the master equation and for the
+  evolution between jumps; and the bundle that carries a session to another machine. CI builds the executables and
+  compares their operators with the models (`frameworks_models`).
 - Not tried at all: the drivers of QuTiP, QuantumOptics.jl and Qiskit Dynamics, and the installation of the three.
   They are written from the documentation and the sources of the versions named below, and none of the three was
   installed where they were written. The first smoke session is their first run.
@@ -179,9 +181,11 @@ A session is run by `run.py`, which needs only Python 3.8 and a build of C++QED 
 
 ```bash
 cmake -B build -DCMAKE_BUILD_TYPE=Release -DCPPQED_FRAMEWORK_BENCHMARKS=ON && cmake --build build --target frameworkBenchmarks
-# C++QED and the reference driver alone, at the smallest sizes: a few minutes
+# C++QED and the reference driver alone, at the smallest sizes: four minutes
 python3 benchmarks/frameworks/run.py /tmp/smoke --build build --suite smoke
 python3 benchmarks/frameworks/report.py /tmp/smoke/results.json
+# only whether the executables and the models are the same systems: half a second (this is the CTest frameworks_models)
+python3 benchmarks/frameworks/run.py --models-only --build build
 ```
 
 The other frameworks are given with `--drivers`, a file that says how each is started. On a benchmark machine
