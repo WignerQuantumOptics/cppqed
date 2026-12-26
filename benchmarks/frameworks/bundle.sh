@@ -4,15 +4,17 @@
 # C++QED at the commit that is checked out, those of its dependencies at their pins, and session.sh, which installs
 # the other frameworks there, builds, measures and packs the results.
 #
-# usage: benchmarks/frameworks/bundle.sh OUTPUT.tar.gz [--worktree] [DEPS]
+# usage: benchmarks/frameworks/bundle.sh OUTPUT.tar.gz [--committed | --worktree] [DEPS]
 #
 #   OUTPUT.tar.gz   the bundle; it unpacks into the directory cppqed-frameworks-session
+#   --committed     pack the commit although tracked files differ from it in the working tree (work in progress that
+#                   is not for the session): they are listed, and left out
 #   --worktree      for trying out a change before it is committed: the tracked files as they are in the working
 #                   tree, and what is new under benchmarks/frameworks. The session is then marked as not of a commit
 #   DEPS            the _deps directory of a configured build of this checkout, which holds the dependencies as
 #                   FetchContent fetched them (default: build/_deps)
 #
-# The bundle is the commit: without --worktree it is refused while tracked files differ from it. Each dependency is
+# The bundle is the commit: without an option it is refused while tracked files differ from it. Each dependency is
 # taken at the commit that CPPQEDutils/CMakeLists.txt pins, and refused if DEPS holds another one.
 #
 # On the machine (see session.sh):  tar xzf OUTPUT.tar.gz && cd cppqed-frameworks-session && ./session.sh check
@@ -20,11 +22,15 @@ set -euo pipefail
 
 die() { echo "bundle.sh: $*" >&2; exit 2; }
 
-worktree=no; positional=()
+worktree=no; committed=no; positional=()
 for arg in "$@"; do
-  if [[ $arg == --worktree ]]; then worktree=yes; else positional+=("$arg"); fi
+  case $arg in
+    --worktree)  worktree=yes;;
+    --committed) committed=yes;;
+    *) positional+=("$arg");;
+  esac
 done
-[[ ${#positional[@]} -ge 1 && ${#positional[@]} -le 2 ]] || die "usage: bundle.sh OUTPUT.tar.gz [--worktree] [DEPS]"
+[[ ${#positional[@]} -ge 1 && ${#positional[@]} -le 2 && $worktree$committed != yesyes ]] || die "usage: bundle.sh OUTPUT.tar.gz [--committed | --worktree] [DEPS]"
 
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(git -C "$here" rev-parse --show-toplevel) || die "$here is not in a git checkout"
@@ -42,7 +48,12 @@ if [[ $worktree == yes ]]; then
   ( cd "$repo" && { git ls-files -z; git ls-files -z --others --exclude-standard benchmarks/frameworks; } | tar --null -T - -c ) | tar -x -C "$bundle/cppqed"
   echo "$commit-worktree" > "$bundle/COMMIT"
 else
-  [[ -z $(git -C "$repo" status --porcelain --untracked-files=no) ]] || die "tracked files differ from the commit: commit them first, or try them out with --worktree"
+  differing=$(git -C "$repo" status --porcelain --untracked-files=no)
+  if [[ -n $differing ]]; then
+    [[ $committed == yes ]] || die "tracked files differ from the commit: commit them first, try them out with --worktree, or leave them out with --committed"
+    echo "bundle.sh: left out, since they are not in the commit: the changes in the working tree to"
+    echo "$differing" | sed 's/^/    /'
+  fi
   git -C "$repo" archive "$commit" | tar -x -C "$bundle/cppqed"
   echo "$commit" > "$bundle/COMMIT"
 fi

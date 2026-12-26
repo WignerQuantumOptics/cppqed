@@ -191,6 +191,7 @@ The machine doesn't need the repository, only a bundle:
 
 ```bash
 # here: the sources at the commit that is checked out, the dependencies at their pins, and session.sh
+# (--committed if the working tree has changes that are not for the session; --worktree to try out uncommitted ones)
 benchmarks/frameworks/bundle.sh build-frameworks-session/cppqed-frameworks-session.tar.gz
 scp build-frameworks-session/cppqed-frameworks-session.tar.gz <machine>:
 
