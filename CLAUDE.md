@@ -360,10 +360,12 @@ quantum-jump trajectories, the master equation and the Schrödinger equation, an
 all three pictures. **The master equation works** (Phase 2): verified against the dense reference, closed
 formulas and ensembles (`tests/physics/testMaster.cc`).
 
-**The benchmarks against other frameworks are written, and not yet run** (#80, 2026-12-26; `benchmarks/frameworks/README.md`
-has the method and the state). The C++QED side, the models and the procedure of a session are tried; the drivers of
-QuTiP, QuantumOptics.jl and Qiskit Dynamics are written from documentation and sources, and their first run is the
-smoke session on the cloud machine. Rules that the suite settled:
+**The benchmarks against other frameworks are written, and not yet run on a benchmark machine** (#80, 2026-12-26;
+`benchmarks/frameworks/README.md` has the method and the state). A smoke session on the laptop, with QuTiP and Qiskit
+Dynamics installed by `session.sh` under `build-frameworks-session/local/` (András's OK of 2026-12-26 was for these
+two, not for Julia), passed: their operators are C++QED's and their solutions the reference's in every system. The
+QuantumOptics.jl driver is written from documentation and sources, and has never run: its first run is the smoke
+session on the cloud machine. Rules that the suite settled:
 - **Equal accuracy, not equal tolerance.** Each framework runs a ladder of tolerances; the error of a run is measured
   against a reference, and the time quoted is that of the loosest tolerance that reaches the accuracy. Trajectories
   have no reference, so their tolerance is calibrated on the evolution between two jumps (`--evol nojump`).
@@ -372,6 +374,11 @@ smoke session on the cloud machine. Rules that the suite settled:
   system gets both, and a line in the suites; the drivers have no physics in them, and get none.
 - Each framework in its default configuration and in what its documentation recommends; C++QED in its default
   pictures and in the Schrödinger picture.
+- A ladder is one process of a framework, and a round of timings another: Julia and JAX compile in every process
+  what they run. `run.py` tells a driver to end its ladder (a file that the driver looks for) when two runs in a
+  row are within a tenth of the tightest accuracy.
+- A session measures the systems in turn at their smallest size, then at the next: stopped early, it has every
+  system up to some size. Times measured on the laptop are for trying things out, never for a table.
 - Qiskit Dynamics has been unmaintained since October 2025 (last release 0.6.0, repository archived). It is in the
   suite because D4 has it; whether it stays is András's to decide with the first results.
 

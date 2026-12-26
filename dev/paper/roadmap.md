@@ -273,8 +273,9 @@ with the kinetic energy in its exact propagator: the first quadratic spectrum in
      benchmarks at their parameters; every framework's operators compared with C++QED's, element by element,
      before anything is timed.
    - `bench` is off until the new year, so the first sessions are on the cloud machine: `session.sh` installs the
-     three frameworks there, builds, measures and packs. A smoke session comes first, since the three drivers were
-     written without the frameworks at hand.
+     three frameworks there, builds, measures and packs. A smoke session comes first. On the laptop it passed
+     with QuTiP and Qiskit Dynamics (2026-12-26): their operators are C++QED's, and their solutions the
+     reference's, in every system. QuantumOptics.jl was not installed there, so its driver has not run yet.
    - **D4 needs a look:** Qiskit Dynamics was archived in October 2025 (last release 0.6.0, pinned to qiskit 1.3).
      It still installs, and is in the suite. Whether the paper compares with a framework that is no longer
      maintained, or with a maintained one in its place (dynamiqs and QuantumToolbox.jl are the active ones of its
