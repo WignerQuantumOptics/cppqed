@@ -1,4 +1,4 @@
-// Copyright András Vukics 2006–2023. Distributed under the Boost Software License, Version 1.0. (See accompanying file LICENSE.txt)
+// Copyright András Vukics 2006–2026. Distributed under the Boost Software License, Version 1.0. (See accompanying file LICENSE.txt)
 #pragma once
 
 #include "Archive.h"
@@ -8,13 +8,14 @@
 #include "TemporalDataPoint.h"
 #include "Version.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <limits>
 #include <optional>
-#include <queue>
 #include <ranges>
 #include <stdexcept>
 
@@ -120,7 +121,7 @@ struct Pars : BASE
     autoStopEpsilonRel, ///< relative precision for autostopping
     autoStopEpsilonAbs; ///< absolute precision for autostopping (everything below is not considered)
 
-  unsigned autoStopRepetition; ///< number of streamed lines repeated within relative precision before autostopping – 0 means no autostopping
+  unsigned autoStopRepetition; ///< the run stops at a streamed line that agrees with each of this many lines before it – 0 means no autostopping
   
   Pars(popl::OptionParser& op) : BASE{op}
   {
@@ -135,9 +136,9 @@ struct Pars : BASE
      _("precision","General precision of output",6,precision),
      _("streamSwitch","four digits, from left to right: serialize 1st state, stream log underway, stream outro, stream intro",StreamSwitch("1011"),streamSwitch),
      _("sdf","State output frequency",0,sdf),
-     _("autoStopEpsilonRel","Relative precision for autostopping",ode::epsRelDefault,autoStopEpsilonRel),
-     _("autoStopEpsilonAbs","Absolute precision for autostopping",ode::epsAbsDefault,autoStopEpsilonAbs),
-     _("autoStopRepetition","Number of streamed lines repeated within relative precision before autostopping",0,autoStopRepetition)
+     _("autoStopEpsilonRel","Autostop: the relative tolerance within which streamed values count as the same",ode::epsRelDefault,autoStopEpsilonRel),
+     _("autoStopEpsilonAbs","Autostop: the absolute tolerance, for values around zero",ode::epsAbsDefault,autoStopEpsilonAbs),
+     _("autoStopRepetition","Autostop: the run stops at a streamed line that agrees with each of this many lines before it (0: never)",0,autoStopRepetition)
     );
 
     dcOption_=op.get_option<popl::Value<unsigned>>("dc");
@@ -159,6 +160,9 @@ struct Pars : BASE
       throw std::invalid_argument("--dc (streaming after a number of steps) is given together with --Dt or --NDt (streaming at intervals of time): choose one");
     return intervalGiven ? 0 : dc;
   }
+
+  /// Whether the command line asks for dc mode: for a trajectory that has no steps to count, as an ensemble
+  bool stepsAskedFor() const {return dcOption_ && dcOption_->is_set() && dc;}
 
 private:
   std::shared_ptr<const popl::Option> dcOption_, DtOption_, NDtOption_; // to tell what the command line gave from what has its default
@@ -210,66 +214,50 @@ struct StoppingCriterionReachedException {};
 template <typename T, typename TRAJ>
 concept observer = uniform_step<TRAJ> && requires (T&& t, const TRAJ& traj) { t(temporalDataPoint(traj)); };
 
-/// Generic implementation of AutostopHandler
-/** 
- * Stops if the same value occurs in the output autoStopRepetition times within the specified absolute and relative precisions
- * Assumption is that TDP is a standard-conforming range
+/// Stops a run when what it streams doesn’t change any more (#60)
+/**
+ * The run stops at the first streamed line that agrees with each of the `autoStopRepetition` lines before it: every value
+ * within `|a−b| ≤ epsAbs + epsRel·max(|a|,|b|)`, a complex value compared as such (agreeTDP). A repetition of 0 switches
+ * this off.
+ *
+ * The whole window is compared, not its average: a value that oscillates passes through its average twice in a
+ * period, and a line that happens to fall there would stop the run.
+ *
+ * What it means that lines agree depends on what is streamed, and how often. Lines close in time agree without any
+ * steady state, so this is for Dt mode, with an interval over which the system would change. A single quantum-jump
+ * trajectory comes to rest only where it has no more jumps to make; the average of an ensemble and the master
+ * equation do in their steady state, the former up to its fluctuations.
  */
 template<temporal_data_point TDP>
 class AutostopHandlerGeneric
 {
 public:
-  AutostopHandlerGeneric(double autoStopEpsilon, double autoStopEpsilonAbs, unsigned autoStopRepetition) 
-    : autoStopEpsilon_{autoStopEpsilon}, autoStopEpsilonAbs_{autoStopEpsilonAbs}, autoStopRepetition_{autoStopRepetition}, averages_{}, queue_{}
-    {
-      std::ranges::fill(averages_,0.); // this assumes that the value_type of TDP can be converted from double
-    }
+  AutostopHandlerGeneric(double autoStopEpsilonRel, double autoStopEpsilonAbs, unsigned autoStopRepetition)
+    : autoStopEpsilonRel_{autoStopEpsilonRel}, autoStopEpsilonAbs_{autoStopEpsilonAbs}, autoStopRepetition_{autoStopRepetition} {}
 
-  void operator()(TDP tdp)
+  void operator()(const TDP& tdp)
   {
     if (!autoStopRepetition_) return;
 
-    // if there are 0 elements in tdp, replace them with autoStopEpsilonAbs_
-    {
-      auto replaceZeros = [&] <temporal_data_point T> (T& t, const auto& lambda) {
-        if constexpr (std::same_as<T,std::valarray<dcomp>>) t[abs(t)<autoStopEpsilonAbs_]=autoStopEpsilonAbs_;
-        else for (auto& v : tdp) lambda(t,lambda);
-      };
-      replaceZeros(tdp,replaceZeros);
+    if (lines_.size()==autoStopRepetition_) {
+      if (std::ranges::all_of(lines_, [&] (const TDP& earlier) {return agreeTDP(earlier,tdp,autoStopEpsilonRel_,autoStopEpsilonAbs_);} ))
+        throw StoppingCriterionReachedException{};
+      lines_.pop_front();
     }
 
-    // This means that the present call is the first
-    if (!averages_.size()) {
-      averages_.swap(tdp);
-      return;
-    }
-    
-    // Queue is fully filled
-    if (queue_.size()==autoStopRepetition_) {
-      if ( abs(averages_-tdp)/(abs(averages_)+abs(tdp)) < autoStopEpsilon_ ) throw StoppingCriterionReachedException{};
-      averages_+=(tdp-queue_.front())/double(autoStopRepetition_); // update the averages set for next step
-      queue_.pop(); // remove obsolate first element of the queue
-    }
-    // queue is not yet fully filled – build the initial averages set to compare against
-    else {
-      averages_*=double(queue_.size())/double(queue_.size()+1);
-      averages_+=tdp/double(queue_.size()+1);
-    }
-
-    queue_.push(tdp); // place the new item to the back of the queue
-
+    lines_.push_back(tdp);
   }
 
 private:
-  const double autoStopEpsilon_, autoStopEpsilonAbs_;
+  const double autoStopEpsilonRel_, autoStopEpsilonAbs_;
   const unsigned autoStopRepetition_;
 
-  TDP averages_;
-  std::queue<TDP> queue_;
+  std::deque<TDP> lines_; ///< the last lines streamed, at most `autoStopRepetition_` of them
 
 };
 
 
+/// An observer that does nothing: for a run that must not stop by itself, whatever `--autoStopRepetition` says
 inline auto observerNoOp = [] (const auto&) {};
 
 
@@ -656,6 +644,9 @@ run(TRAJ&& traj, ///< the trajectory to run
  *
  * - Runs in dc mode if trajectory::Pars::streamingSteps is nonzero: by default, and when `--dc` alone is given
  * - in deltaT mode otherwise: when `--Dt` or `--NDt` is given, or `--dc 0`
+ * - a trajectory that is not adaptive (an ensemble) runs in deltaT mode, and `--dc` on its command line stops the run
+ *
+ * The observer `ah` is called with each temporal data point that is streamed.
  *
  * \note ParsRun::NDt takes precedence over ParsRun::T. In NDt mode the intervals count from the start of the trajectory,
  * so a run resubmitted with the same arguments ends at the same time (#47)
@@ -670,6 +661,8 @@ auto run(TRAJ&& traj, const trajectory::Pars<PB>& p, AH&& ah, bool doStreaming=t
       traj,p.T,dc,p.sdf,p.ofn,p.initialFileName,p.precision,p.streamSwitch,doStreaming,returnStreamedArray,ah);
     else if (!p.Dt) throw std::runtime_error("Nonzero dc or Dt required in trajectory::run");
   }
+  else if (p.stepsAskedFor())
+    throw std::invalid_argument("--dc counts the steps of a single trajectory, and this one (an ensemble) has none to count: it streams at intervals of time, --Dt or --NDt");
   if (!p.Dt) throw std::runtime_error("Nonzero Dt required in trajectory::run");
   if (p.NDt) return trajectory::run<RunLengthType::NDT_MODE,StreamFreqType::DT_MODE>(
     traj,p.NDt,p.Dt,p.sdf,p.ofn,p.initialFileName,p.precision,p.streamSwitch,doStreaming,returnStreamedArray,ah);
@@ -678,6 +671,7 @@ auto run(TRAJ&& traj, const trajectory::Pars<PB>& p, AH&& ah, bool doStreaming=t
 }
 
 
+/// Without an observer, the run stops by itself if `--autoStopRepetition` asks for it (trajectory::AutostopHandlerGeneric)
 template<trajectory::uniform_step TRAJ, typename PB>
 auto run(TRAJ&& traj, const trajectory::Pars<PB>& p, bool doStreaming=true, bool returnStreamedArray=false)
 {

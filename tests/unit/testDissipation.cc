@@ -71,7 +71,7 @@ auto sample(const auto& ha, const Liouvillian<1>& li, const auto& ev, const auto
   Pars p{op};
   p.T=T; p.dc=0; p.Dt=Dt;
   auto traj{qjmc::make<qjmc::Algorithm::integrating,ODE_EngineBoost>(ha,li,ev,ex,json::object{},std::move(psi),p)};
-  return run(traj,p,trajectory::observerNoOp,false,true);
+  return run(traj,p,false,true);
 }
 
 /// The time average of the first streamed value, leaving out the transient before `from`

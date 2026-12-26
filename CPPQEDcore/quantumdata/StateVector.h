@@ -88,15 +88,23 @@ struct StateVector : MultiArray<dcomp,RANK>, private VectorSpaceOperatorsGenerat
   explicit StateVector(Dimensions<RANK> dimensions)
     : StateVector{dimensions, [] (size_t e) {auto res{zeroInit(e)}; res[0]=1.; return res;}} {}
 
-  /// Adds a dyad of the present object to `densityOperator`
+  /// Adds `weight` times the dyad |ψ⟩⟨ψ| to `rho`
   /**
-   * This is done without actually forming the dyad in memory (so that this is not implemented in terms of StateVector::dyad),
-   * which is important in situations when an average density operator is needed from an ensemble of state vectors, an example being quantumtrajectory::EnsembleMCWF. 
+   * The dyad is not formed in memory, which matters where a density operator is averaged from the state vectors of an
+   * ensemble. The weight carries the share of the state in the average and its normalization, `1/(N‖ψ‖²)`.
+   * The loop runs in the order of the storage, the row index of ρ being the fast one.
    */
   friend void addTo(const StateVector<RANK>& psi, DensityOperator<RANK>& rho, double weight=1.)
   {
-    for (size_t size=psi.dataView.size(), i=0; i<size; ++i) for (size_t j=0; j<size; ++j)
-      rho.dataStorage()[i+size*j]+=psi.dataView[i]*conj(psi.dataView[j]);
+    const size_t size=psi.dataView.size();
+#ifndef NDEBUG
+    if (rho.dataView.size()!=size*size) throw std::runtime_error("Mismatch of dimensions in addTo(StateVector,DensityOperator)");
+#endif // NDEBUG
+    auto&& storage=rho.dataStorage();
+    for (size_t j=0; j<size; ++j) {
+      const dcomp factor=weight*conj(psi.dataView[j]);
+      for (size_t i=0; i<size; ++i) storage[i+size*j]+=psi.dataView[i]*factor;
+    }
   }
 
 };

@@ -268,10 +268,16 @@ auto make(HA&& ha, const Liouvillian<RANK>& li, EV&& ev, EX&& ex, const json::ob
 
 
 /// Runs the master equation from the density operator `rho`
-template <template<typename> class OE, size_t RANK, typename HA, typename EV, typename EX, typename DO, typename AH>
-void run(HA&& ha, const Liouvillian<RANK>& li, EV&& ev, EX&& ex, const json::object& descr, DO&& rho, trajectory::Pars<master::Pars>& p, AH&& observer)
+/**
+ * Without an observer the run stops by itself in the steady state, if `--autoStopRepetition` asks for that
+ * (trajectory::AutostopHandlerGeneric). An observer, called with each temporal data point that is streamed, takes the
+ * place of this.
+ */
+template <template<typename> class OE, size_t RANK, typename HA, typename EV, typename EX, typename DO, typename... AH>
+requires ( sizeof...(AH)<=1 )
+void run(HA&& ha, const Liouvillian<RANK>& li, EV&& ev, EX&& ex, const json::object& descr, DO&& rho, trajectory::Pars<master::Pars>& p, AH&&... observer)
 {
-  run(master::make<OE>(FWD(ha),li,FWD(ev),FWD(ex),descr,FWD(rho),p),p,FWD(observer));
+  run(master::make<OE>(FWD(ha),li,FWD(ev),FWD(ex),descr,FWD(rho),p),p,FWD(observer)...);
 }
 
 

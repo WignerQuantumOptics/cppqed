@@ -61,7 +61,7 @@ Sampled sample(const auto& ha, const Liouvillian<RANK>& li, const auto& ev, cons
 {
   auto traj{qjmc::make<qjmc::Algorithm::integrating,ODE_EngineBoost>(ha,li,ev,ex,json::object{},std::move(psi),r.p)};
   Sampled res;
-  for (const auto& [t,dtDid,tdp] : run(traj,r.p,trajectory::observerNoOp,false,true)) {
+  for (const auto& [t,dtDid,tdp] : run(traj,r.p,false,true)) {
     res.times.push_back(t);
     flatten(tdp,res.values.emplace_back());
   }
@@ -79,15 +79,15 @@ struct Averaged
 };
 
 
-/// Trajectories with the stream ordinals 1 … nTraj of the random number generator, one after the other
+/// Trajectories with the stream ordinals `firstStream` … `firstStream`+nTraj−1 of the random number generator, each run by itself, one after the other
 template <size_t RANK>
-Averaged ensemble(const auto& ha, const Liouvillian<RANK>& li, const auto& ev, const auto& ex, const StateVector<RANK>& psi, Run& r, size_t nTraj)
+Averaged ensemble(const auto& ha, const Liouvillian<RANK>& li, const auto& ev, const auto& ex, const StateVector<RANK>& psi, Run& r, size_t nTraj, unsigned long firstStream=1)
 {
   Averaged res;
   std::vector<std::vector<double>> sumSqr;
 
   for (size_t i=0; i<nTraj; ++i) {
-    r.p.prngStream=i+1;
+    r.p.prngStream=firstStream+i;
     const Sampled s{sample<RANK>(ha,li,ev,ex,StateVector<RANK>{copy(psi)},r)};
     if (!i) {
       res.times=s.times;
@@ -106,6 +106,25 @@ Averaged ensemble(const auto& ha, const Liouvillian<RANK>& li, const auto& ev, c
     res.error[k][j]=std::sqrt(std::max(0.,sumSqr[k][j]/nTraj-sqr(mean))/(nTraj-1));
   }
 
+  return res;
+}
+
+
+/// An ensemble of `nTraj` trajectories as the framework runs it in one process (#59), in the run with the ordinal `prngStream`:
+/// what it streams, which is calculated from the density operator of the ensemble, and the jumps of all its trajectories
+template <size_t RANK>
+Sampled ensembleInProcess(const auto& ha, const Liouvillian<RANK>& li, const auto& ev, const auto& ex, const StateVector<RANK>& psi, Run& r, size_t nTraj, unsigned long prngStream)
+{
+  r.p.nTraj=nTraj; r.p.prngStream=prngStream;
+  auto e{qjmc::makeEnsemble<qjmc::Algorithm::integrating,ODE_EngineBoost>(ha,li,ev,ex,json::object{},psi,r.p)};
+  Sampled res;
+  for (const auto& [t,dtDid,tdp] : run(e,r.p,false,true)) {
+    res.times.push_back(t);
+    flatten(tdp,res.values.emplace_back());
+  }
+  res.jumps=0;
+  const LogTree outro{logOutro(e)};
+  for (const auto& ofTrajectory : outro.at("Ensemble").as_array()) res.jumps+=ofTrajectory.as_object().at("QJMC").as_object().at("Jump trajectory").as_array().size();
   return res;
 }
 
@@ -412,7 +431,7 @@ Integrated integrate(const auto& ha, const Liouvillian<RANK>& li, const auto& ev
 {
   auto traj{master::make<ODE_EngineBoost>(ha,li,ev,ex,json::object{},std::move(rho),r.p)};
   Integrated res;
-  for (const auto& [t,dtDid,tdp] : run(traj,r.p,trajectory::observerNoOp,false,true)) {
+  for (const auto& [t,dtDid,tdp] : run(traj,r.p,false,true)) {
     res.times.push_back(t);
     flatten(tdp,res.values.emplace_back());
   }
@@ -436,7 +455,7 @@ Evolved evolveClosed(const auto& ha, const auto& ev, const auto& ex, StateVector
 {
   auto traj{schrödinger::make<ODE_EngineBoost>(ha,ev,ex,json::object{},std::move(psi),r.p)};
   Evolved res;
-  for (const auto& [t,dtDid,tdp] : run(traj,r.p,trajectory::observerNoOp,false,true)) {
+  for (const auto& [t,dtDid,tdp] : run(traj,r.p,false,true)) {
     res.times.push_back(t);
     flatten(tdp,res.values.emplace_back());
   }

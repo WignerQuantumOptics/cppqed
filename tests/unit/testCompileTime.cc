@@ -148,4 +148,18 @@ static_assert( trajectory_exists<1,ModeH,ModeEV,UnaryDiagonalPropagator>);
 static_assert(!trajectory_exists<2,hana::tuple<CouplingH,CouplingH>,hana::tuple<>,UnaryDiagonalPropagator>);
 static_assert( trajectory_exists<2,hana::tuple<CouplingH,CouplingH>,hana::tuple<>,hana::tuple<LiftedPropagator,LiftedPropagator>>);
 
+// ─── run() takes one observer, or none (then the parameters decide on autostop) ───────────────────────────────────────
+
+using TrajectoryPars=trajectory::Pars<qjmc::Pars<qjmc::Algorithm::integrating,pcg64>>;
+
+template <typename... OBSERVER>
+concept runs_with = requires (ModeH& ha, const Liouvillian<1>& li, ModeEV& ev, UnaryDiagonalPropagator& ex, const json::object& descr, StateVector<1> psi, TrajectoryPars& p, OBSERVER... observer) {
+  quantumtrajectory::run<qjmc::Algorithm::integrating,ODE_EngineBoost>(ha,li,ev,ex,descr,std::move(psi),p,observer...); };
+
+using Observer=decltype(trajectory::observerNoOp);
+
+static_assert( runs_with<>);
+static_assert( runs_with<Observer>);
+static_assert(!runs_with<Observer,Observer>);
+
 } // anonymous

@@ -44,7 +44,7 @@ License: BSL-1.0. Developer Guide: `docs/`, published at https://wignerquantumop
 
 ```
 CPPQEDutils/      physics-agnostic scaffolding: ODE.h (Boost.Odeint, RKCK54), Trajectory.h (run()),
-                  StochasticTrajectory.h (Ensemble, AverageTrajectories), Pars.h (popl + JSON), Random.h,
+                  StochasticTrajectory.h (Ensemble), Pars.h (popl + JSON), Random.h,
                   SliceIterator.h, FrameworkTraits.h, Subnormals.h
 CPPQEDcore/
   quantumdata/        StateVector, DensityOperator, LazyDensityOperator (LDO)
@@ -290,6 +290,26 @@ cmake --build build --target <executable>
     in its `main`; there is no build option for it.
 - **RNG.** Use `pcg64` with independent stream ordinals for ensembles. **Never use
   `std::mt19937` with seed+i.**
+  - One mapping of ordinals to streams (#59): trajectory i of an ensemble of `nTraj` in the run `--prngStream p` takes
+    the stream `p·nTraj + i` (`randomutils::streamOrdinal`). Runs with different p and the same `nTraj` share none, so
+    the tasks of a job array are numbered one after the other, with ensembles as with single trajectories; a single
+    trajectory is an ensemble of one. Don't construct an engine of a trajectory from anything else.
+  - Xoshiro256++ cannot be the engine of a trajectory: its streams come from `jump()`, not from a constructor argument.
+- **An ensemble in one process** (`--nTraj`, #59, 2026-12-26) is trajectories evolved one after the other, with a
+  function that says what to stream of them (`trajectory::Ensemble<Single,TDP_Calculator>`).
+  - Averaging is one free function, `addToAverage(trajectory, result, weight)`: a quantum-jump trajectory adds
+    `weight·|ψ⟩⟨ψ|/‖ψ‖²` (the norm decays between jumps, so each state counts with its own), an Ensemble passes the call
+    on with the weight divided among its trajectories. No traits class, no types in the trajectory for it (v2's
+    `AverageTrajectories` is gone); an ensemble of ensembles is averaged like the trajectories in it.
+  - It streams the expectation values in ρ = Σ|ψ⟩⟨ψ|/(N‖ψ‖²), formed at each output: N·dim² operations and dim² of
+    memory. So it is for systems whose density operator fits in memory. The production path for large systems stays
+    one job per trajectory, averaged afterwards; with the stream mapping the two give the same trajectories.
+  - The trajectories share the system (`qjmc::SharedSystem`), which the ensemble owns on the heap when made from
+    rvalues: they hold references, and the ensemble can still be moved. The τ-caches of the terms and propagators are
+    recalculated by each trajectory in its turn. **Trajectories in threads would need a copy of the system each.**
+  - It has no steps of its own: no dc mode. It streams at intervals of time, and `--dc` on its command line stops the run.
+  - The state file has the number of trajectories first; a state continues an ensemble of that size only. Continuation
+    is bit-exact as for a single trajectory.
 - **Parameters.**
   - `Pars` structs register through `add(mod, op, tjc, "Title", _("name","desc",default,binding), …)`.
   - `mod` suffixes namespace the options (`--cutoffm`, `--deltaq`).
@@ -308,6 +328,13 @@ cmake --build build --target <executable>
     intervals count from the start of the trajectory, so resubmitting the same command is idempotent (#47).
   - `--streamSwitch` is a bitset string: bit 0 (intro) is the rightmost digit, and the help text lists the
     digits from left to right (#46).
+  - **Autostop** (#60, 2026-12-26): with `--autoStopRepetition N` a run stops at the first streamed line that agrees
+    with each of the N lines before it, every value within `epsAbs + epsRel·max(|a|,|b|)`, a complex one compared as
+    a complex number (`agreeTDP`, by `hana` recursion over the labelled tuple: no flattening). The window is compared,
+    not its average, which is what v2 did: an oscillating value passes through its average twice a period. Keep it so.
+  - `run()` takes one observer, or none; without one the parameters make the autostop handler (which does nothing at
+    N = 0). An observer given explicitly takes its place; it stops a run by throwing
+    `StoppingCriterionReachedException`. Don't reintroduce a defaulted observer argument: template deduction ignores it.
   - Runs continue automatically from `<o>.state`, and every output file documents itself.
   - Keep state files binary-exact; continuation requires full precision.
   - A run that cannot go on throws. Nothing in `main` catches: the terminate handler in
@@ -324,6 +351,7 @@ cmake --build build --target <executable>
 
 ## Current state and known problems
 
+**Ensembles in one process and autostop work** (Phase 4, #59 and #60, 2026-12-26).
 **The motional degree of freedom works** (#63, 2026-12-26), with its couplings to one and two modes.
 **The multilevel system works** (#101, 2026-12-26), with its coupling to modes, in every picture and trajectory type.
 **The interaction picture works** (Phase 3, 2026-12-25), for Mode, Qbit and the Jaynes–Cummings coupling, in
@@ -349,18 +377,16 @@ smoke session on the cloud machine. Rules that the suite settled:
 Known problems:
 - The stepwise QJMC algorithm of v2 is **not ported to v3** (decided 2026-12-19); its path is removed (#58).
   Don't reinstate it. `qjmc::Algorithm` has one value.
-- `makeEnsemble` is commented out, so ensemble runs are disabled.
-- Autostop is **broken**: `AutostopHandlerGeneric` assumes a numeric TDP, but TDPs are
-  labelled Hana tuples.
-  - Callers must pass `trajectory::observerNoOp` explicitly. The default argument is dead
-    code because template deduction ignores defaults.
+- Not ported from v2: the histogram of the jumps of an ensemble (`EnsembleLogger`; the outro has every trajectory's
+  jumps), and time averaging along a trajectory (#82).
 - `quantumdynamics::concatenate` fails with non-constexpr arguments. Concatenate Liouvillians
   manually.
 - Stubs:
   - `compose()` in Hamiltonian.h (interactions across composite boundaries)
   - `broadcastFor`
   - `Placeholder` slicing beyond RANK==2
-  - `InitializeEnsembleFromArrayOnlyArchive`
+  - an ensemble initialized from several arrays or by sampling a density operator (one array is the initial
+    condition of every trajectory)
 
 ## Roadmap: migration from v2, not new features
 
@@ -372,8 +398,7 @@ current when a phase or a decision closes.
 1. ~~Interaction-picture propagators through Mode, Qbit~~ (done 2026-12-25), and the particle (2026-12-26).
 2. ~~Motional degree of freedom (v2 `Particle`/`ParticleCavity`).~~ Done 2026-12-26 (#63); the design
    principles above have what it settled. Not ported: a wave packet defined in momentum space.
-3. Restore autostop (`hana::for_each` over the TDP, or flatten it to
-   `valarray<double>`).
+3. ~~Restore autostop, and the ensembles in one process.~~ Done 2026-12-26 (#60, #59).
 4. ~~Re-verify the master equation.~~ Done 2026-12-25 (the Bloch test is in `testMaster.cc`).
 5. Documentation and tutorials.
 
@@ -420,7 +445,13 @@ Later or under discussion, so **don't start these unasked**:
     matrices, the labels of the populations, and what `make` and the coupling refuse (#101)
   - `testSubnormals.cc`: subnormal numbers are flushed to zero from the start, as results and as operands, also
     in a thread started later; switched off, the arithmetic is that of IEEE 754 and the query tells (#105)
-  - `testTrajectory.cc`: a log through an archive and back, bit for bit (#95); the multiples of Dt (#96)
+  - `testTrajectory.cc`: a log through an archive and back, bit for bit (#95); the multiples of Dt (#96); autostop
+    (#60) with a trajectory in closed form: when two lines agree, that a run stops at the line the rule gives, that an
+    observer takes the place of autostop and can stop a run, and that an oscillation is not taken for a steady state
+  - `testEnsemble.cc` (#59): the density operator of an ensemble against the normalized states; the stream of each
+    trajectory, and that it evolves to the last digit as it does alone (the system is shared); an ensemble that owns
+    its system, moved; the state through an archive, refused by an ensemble of another size; an initial condition
+    from an array; the logs; an ensemble of ensembles against the flat one; an ensemble through `run()`
   - `testHeaders.cc`, compiled twice as two translation units, so a non-inline
     definition in a framework header fails the link (#51). A new framework header is included there. Keep framework headers
     ODR-clean: `inline` or templates only.
@@ -429,7 +460,10 @@ Later or under discussion, so **don't start these unasked**:
   commit message. `continuation.py` emulates a killed job by cutting the files of a finished run, and
   checks that the resubmitted run gives the data lines of an uninterrupted one, and that a run without a
   usable state refuses to continue (#43, #48); it runs for `jc_master` too, and a new trajectory type with
-  an executable gets this test. `unknownOptions.py` checks that a misspelt option or a stray
+  an executable gets this test (`jc_qjmc_ensemble_continuation` is the one of an ensemble, with `--nTraj 4`).
+  `ensemble.py` runs an ensemble and its trajectories one by one with the streams of the mapping, and compares what
+  is streamed and the jumps (#59); `autostop.py` runs `jc_master` to its steady state, checks the rule on the output,
+  and what a stopped run does when resubmitted (#60). `unknownOptions.py` checks that a misspelt option or a stray
   argument stops the run (#44), and `runControl.py` which streaming mode the options select (#45), the
   digits of `--streamSwitch` (#46), and that every jump is logged underway (#41). A refused run is expected
   to exit with code 1 (#102). `pictures.py` runs an executable in the pictures, also mixed among the
@@ -457,7 +491,8 @@ Later or under discussion, so **don't start these unasked**:
     stays coherent; Rabi oscillations; the vacuum Rabi oscillation at 2|g|√(n+1).
   - An ensemble of trajectories is compared with the master equation, to 5 standard errors: a strongly
     driven, decaying qubit (the regime of the Mollow triplet), a mode going to thermal equilibrium, and
-    Jaynes–Cummings with drive, detunings and four jump operators.
+    Jaynes–Cummings with drive, detunings and four jump operators. The last one also as an ensemble in one process
+    (#59): what it streams is the average of the same trajectories run one by one, to 1e-12.
   - Taken over from v2's suites (#103, which lists what waits for later phases), all deterministic:
     - `testComposites.cc`: subsystems without coupling evolve as each does alone, at rank 2, 3 and 4; and a
       composite as matrices: Hamiltonian and propagator together against −iH − ½ΣJ†J of Kronecker products
@@ -476,12 +511,15 @@ Later or under discussion, so **don't start these unasked**:
     independently of the framework's operators, Hamiltonians and Broadcasters. A new subsystem or
     interaction gets an ensemble test against it. When a statistical test is new, run it once with
     several times the trajectories: a real discrepancy grows in units of the standard error.
+    The same when its sample changes: of eight sets of 800 streams the Jaynes–Cummings test was beyond 3.8 standard
+    errors in two (5.0 in one), through the skewed distribution of ⟨n²⟩ alone, while 6400 and 25600 trajectories
+    are at 1.8 and 1.1 (2026-12-26). Don't loosen the bound for such a set: look at how the deviation scales.
   - `testMaster.cc`: every superoperator against JρJ† of its jump (`superoperatorOn`), and Master's
     right-hand side against the Lindblad equation with dense matrices, to 1e-13; its solution against the
     dense reference for the three systems of the ensemble tests, to 1e-7 (measured 1e-10); a resonantly
     driven qubit in the regime of the Mollow triplet against the closed solution of the Bloch equations;
-    the steady state of the optical Bloch equations; thermal equilibrium; the Bloch test (Master, an
-    ensemble, the analytic steady state); and the logged defects of ρ (rounding, or the engine's tolerance
+    the steady state of the optical Bloch equations, also as where autostop ends the run (#60); thermal equilibrium;
+    the Bloch test (Master, an ensemble, the analytic steady state); and the logged defects of ρ (rounding, or the engine's tolerance
     with a non-unitary propagator). The right-hand side in the interaction picture is checked against
     U⁻¹[L(ρ) − Fρ − ρF†]U⁻† (#30). A new subsystem's superoperators go into the first of these.
     Dephasing as a phase flip, for Qbit and MultiLevel: under Master the coherence between two levels decays

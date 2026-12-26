@@ -1,9 +1,11 @@
-// Copyright András Vukics 2006–2023. Distributed under the Boost Software License, Version 1.0. (See accompanying file LICENSE.txt)
+// Copyright András Vukics 2006–2026. Distributed under the Boost Software License, Version 1.0. (See accompanying file LICENSE.txt)
 #pragma once
 
 #include "Random.h"
 #include "Trajectory.h"
 
+#include <stdexcept>
+#include <string>
 #include <vector>
 
 
@@ -15,71 +17,36 @@ namespace cppqedutils::trajectory {
 template <std::uniform_random_bit_generator RandomEngine>
 struct ParsStochastic : randomutils::Pars<RandomEngine,ode::Pars<>>
 {
-  size_t nTraj; ///< number of trajectories in case of ensemble averaging
+  size_t nTraj; ///< the number of trajectories of an ensemble run in one process; 0: a single trajectory
 
   ParsStochastic(popl::OptionParser& op) : randomutils::Pars<RandomEngine,ode::Pars<>>{op} {
-    add(op,"StochasticTrajectory",::parameters::_("nTraj","Number of trajectories",0,nTraj));
+    add(op,"StochasticTrajectory",::parameters::_("nTraj","Number of trajectories of an ensemble, averaged in one process (0: a single trajectory)",0,nTraj));
   }
 
 };
 
 
-template <typename T>
-concept stochastic = uniform_step<T> && requires (T&& t)
-  {
-    typename T::EnsembleAverageResult;
-    typename T::EnsembleAverageElement;
-    { averaged(t) } -> std::same_as<typename T::EnsembleAverageElement>;
-  };
-
-
-
-/// Governs how to average up several `SingleTrajectory` types in the most efficient way (which is sometimes not with the naive addition operator)
+/// An ensemble of trajectories, evolved one after the other, with a function that says what to stream of them
 /**
- * \tparam SingleTrajectory type of a single trajectory in the ensemble
- * 
- * A generic naive implementation is provided for the traits class right away, assuming that `SingleTrajectory::EnsembleAverageElement` is additive and dividable by a double,
- * and that it can be converted into `SingleTrajectory::EnsembleAverageResult` via assignment.
- * 
+ * \tparam SingleTrajectory the type of a trajectory of the ensemble; an Ensemble is itself a trajectory, so it can be one
+ * \tparam TDP_Calculator called as `tdpCalculator(time, trajs)`, it returns the temporal data point of the ensemble
+ *
+ * What makes an average of trajectories is up to the trajectories and to the calculator: the ensemble only keeps the
+ * trajectories together, in time (they are advanced by the same interval), in the state file, and in the logs.
+ * The convention for the average is the free function `addToAverage(trajectory, result, weight)`, which the Ensemble
+ * has as well: it passes the call on to its trajectories with the weight divided among them. So an ensemble of
+ * ensembles is averaged like the trajectories in it, without the averages in between ever being formed.
+ *
+ * An ensemble has no steps of its own, hence no dc mode: it streams at intervals of time.
  */
-template<stochastic SingleTrajectory>
-struct AverageTrajectories
-{
-  /// Naive generic implementation
-  static const auto& _(typename SingleTrajectory::EnsembleAverageResult& , const std::vector<SingleTrajectory>& trajs)
-  {
-    return std::ranges::fold_left_first (trajs | std::views::transform( [] (const SingleTrajectory& s) {return averaged(s);} ), std::plus{} ).value()/trajs.size();
-  }
-  
-};
-
-
-template<stochastic SingleTrajectory>
-struct InitializeEnsembleFromArrayOnlyArchive;
-
-
-/// An ensemble of Averageable trajectories providing services for ensemble averaging and evolving the element trajectories serially
-/**
- * \note Time averaging does not use stepsize-weighting, as experience has shown that this leads to worse convergence (similarly to quantumtrajectory::TimeAveragingMCWF_Trajectory).
- * \todo Stepsize-weighting could eventually be enabled as an option by a switch
- * 
- * The design is recursive: since Ensemble itself inherits from Averageable, it can act as an element in a larger Ensemble.
- * 
- * TODO: resurrect ensemble logging
- */
-template<stochastic SingleTrajectory, typename TDP_Calculator /*, typename Logger*/>
+template<uniform_step SingleTrajectory, typename TDP_Calculator>
 class Ensemble
 {
 public:
   using TrajectoriesContainer = std::vector<SingleTrajectory>;
-  
-  using EnsembleAverageResult = typename SingleTrajectory::EnsembleAverageResult;
-  using EnsembleAverageElement = std::add_lvalue_reference_t<std::add_const_t<EnsembleAverageResult>>; // for the recursive usage
 
   TrajectoriesContainer trajs;
   TDP_Calculator tdpCalculator;
-//  Logger logger;
-  mutable EnsembleAverageResult ensembleAverageResult;
 
   /// An average of `dtDid`s from individual trajectories.
   friend double getDtDid(const Ensemble& e)
@@ -90,40 +57,58 @@ public:
   }
 
   friend double getTime(const Ensemble& e) {return getTime(e.trajs.front());}
-  
-  // TODO: what to return here as log?
-  friend auto advance(Ensemble& e, double deltaT)
+
+  /// Advances every trajectory by `deltaT`; the log has what each of them logged underway, under its index
+  /** The call is unqualified, so that it finds this very function when the trajectories are ensembles themselves (#59) */
+  friend ::cppqedutils::LogTree advance(Ensemble& e, double deltaT)
   {
     ::cppqedutils::LogTree res;
-    for (auto& t : e.trajs) cppqedutils::advance(t,deltaT);
-    return res;
+    for (size_t i=0; i<e.trajs.size(); ++i)
+      if (::cppqedutils::LogTree log=advance(e.trajs[i],deltaT); std::size(log)) res.emplace(std::to_string(i),std::move(log));
+    return std::size(res) ? ::cppqedutils::LogTree{{"trajectories",res}} : res;
   }
 
-  friend auto logIntro(const Ensemble& e) { return ::cppqedutils::LogTree{{"Ensemble #traj",e.trajs.size()},{"Single-trajectory parameters",logIntro(e.trajs.front())}}; }
-
-  friend auto logOutro(const Ensemble& e) { return logOutro(e.trajs.front()); }
-
-  friend auto temporalDataPoint(const Ensemble& e)
+  /// The trajectories are made alike: the intro of the first one stands for all (in what differs, as the stream of random numbers, the others follow it)
+  friend ::cppqedutils::LogTree logIntro(const Ensemble& e)
   {
-    return e.tdpCalculator(getTime(e),averaged(e));
+    return {{"Ensemble",{{"trajectories",e.trajs.size()}}},{"Trajectory 0",logIntro(e.trajs.front())}};
   }
-  
-  friend ::cppqedutils::iarchive& readFromArrayOnlyArchive(Ensemble& e, cppqedutils::iarchive& iar)
+
+  /// The outro of every trajectory, in their order
+  friend ::cppqedutils::LogTree logOutro(const Ensemble& e)
   {
-    return InitializeEnsembleFromArrayOnlyArchive<SingleTrajectory>::_(e.trajs,iar);
+    ::cppqedutils::json::array res;
+    for (const auto& t : e.trajs) res.emplace_back(logOutro(t));
+    return {{"Ensemble",res}};
   }
-  
+
+  friend auto temporalDataPoint(const Ensemble& e) {return e.tdpCalculator(getTime(e),e.trajs);}
+
+  /// Adds the trajectories to an average, each with an equal share of `weight`
+  friend void addToAverage(const Ensemble& e, auto& result, double weight)
+  {
+    for (const auto& t : e.trajs) addToAverage(t,result,weight/e.trajs.size());
+  }
+
+  /// An array on its own is the initial condition of every trajectory, if their type says how (`readEnsembleFromArrayOnlyArchive`)
+  friend ::cppqedutils::iarchive& readFromArrayOnlyArchive(Ensemble& e, ::cppqedutils::iarchive& iar)
+  {
+    if constexpr (requires { readEnsembleFromArrayOnlyArchive(e.trajs,iar); }) return readEnsembleFromArrayOnlyArchive(e.trajs,iar);
+    else throw std::runtime_error("An ensemble of trajectories of this type cannot be initialized from an array on its own");
+  }
+
+  /// The number of trajectories comes first: a state continues an ensemble of the same size only (#59)
   template <typename Archive>
   friend auto& stateIO(Ensemble& e, Archive& ar)
   {
-    for (auto& t : e.trajs)
-      stateIO(t,ar);
+    size_t n=e.trajs.size();
+    ar & n;
+    if (n!=e.trajs.size())
+      throw std::runtime_error("The state is that of an ensemble of "+std::to_string(n)+" trajectories, and this one has "+std::to_string(e.trajs.size()));
+    for (auto& t : e.trajs) stateIO(t,ar);
     return ar;
   }
-  
-  /// This is what gets averaged when we have an Ensemble of Ensembles
-  friend EnsembleAverageElement averaged(const Ensemble& e) {return AverageTrajectories<SingleTrajectory>::_(e.ensembleAverageResult,e.trajs);}
-  
+
 };
 
 
@@ -131,8 +116,8 @@ public:
 
 
 
-template <typename SingleTrajectory, typename TDP_Calculator/*, typename Logger*/>
-struct cppqedutils::trajectory::MakeSerializationMetadata<cppqedutils::trajectory::Ensemble<SingleTrajectory,TDP_Calculator/*,Logger*/>>
+template <typename SingleTrajectory, typename TDP_Calculator>
+struct cppqedutils::trajectory::MakeSerializationMetadata<cppqedutils::trajectory::Ensemble<SingleTrajectory,TDP_Calculator>>
 {
   static auto _()
   {

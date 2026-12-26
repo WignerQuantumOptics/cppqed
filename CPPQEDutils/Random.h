@@ -1,4 +1,4 @@
-// Copyright András Vukics 2006–2023. Distributed under the Boost Software License, Version 1.0. (See accompanying file LICENSE.txt)
+// Copyright András Vukics 2006–2026. Distributed under the Boost Software License, Version 1.0. (See accompanying file LICENSE.txt)
 #ifndef CPPQEDCORE_UTILS_RANDOM_H_REENTRANT
 
 #ifndef CPPQEDCORE_UTILS_RANDOM_H_INCLUDED
@@ -76,14 +76,6 @@ struct EngineWithParameters
 };
 
 
-// template<>
-// inline std::list<pcg64> independentPRNG_Streams<pcg64>(size_t n, pcg64::result_type seed, pcg64::result_type ordoStream)
-// {
-//   std::list<pcg64> res;
-//   for (size_t i=0; i<n; ++i) res.emplace_back(seed,1001+ordoStream+i);
-//   return res;
-// }
-
 template<typename BASE>
 struct Pars<pcg64,BASE> : BASE
 {
@@ -95,23 +87,24 @@ struct Pars<pcg64,BASE> : BASE
   Pars(popl::OptionParser& op) : BASE{op}
   {
     add(op,"Random number generator",
-      ::parameters::_("prngStream","Random number generator independent stream ordinal",1,prngStream),
+      ::parameters::_("prngStream","Ordinal of the run among those with independent random numbers (the tasks of a job array)",1,prngStream),
       ::parameters::_("seed","Random number generator seed",1001,seed)
       );
   }
 };
 
 
-/// TODO: implement nextStream optionally from previousState
-template<typename BASE>
-pcg64 streamOfOrdo(const Pars<pcg64,BASE>& p/*, std::optional<EngineState> previousState = std::nullopt*/)
-{
-  return pcg64{p.seed,1001+p.prngStream};
-}
-
-
-template<typename BASE>
-void incrementForNextStream(Pars<pcg64,BASE>& p) {++p.prngStream;}
+/// The ordinal of the stream of random numbers that trajectory `i` of an ensemble of `nTraj` trajectories takes, in the run with the ordinal `prngStream` (#59)
+/**
+ * It is `prngStream·nTraj + i`. Runs with different ordinals and ensembles of the same size never share a stream, so the
+ * tasks of a job array are numbered one after the other, with ensembles as with single trajectories. A single
+ * trajectory is an ensemble of one (`nTraj` 0 or 1): its stream is `prngStream` itself.
+ *
+ * This is the one place where the ordinals of runs and trajectories become streams. A stream is the second argument of
+ * the engine’s constructor, as pcg64 has it: for an engine with streams of another kind (Xoshiro256++, by `jump()`)
+ * EngineWithParameters has to be extended first.
+ */
+constexpr unsigned long streamOrdinal(unsigned long prngStream, size_t nTraj, size_t i) {return prngStream*(nTraj ? nTraj : 1)+i;}
 
 
 } // randomutils

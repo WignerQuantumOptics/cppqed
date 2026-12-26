@@ -14,6 +14,7 @@
 #include "Qbit.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
 using namespace physics;
@@ -275,6 +276,45 @@ TEST_CASE("Master, a detuned, driven, decaying qubit: the steady state of the op
     CHECK(std::abs(dcomp{m.values.back()[1],m.values.back()[2]}-sigmaSteady)<1e-9);
     CHECK(largest(m.rho-rho)<1e-9);
     checkDefects(m,picture);
+  }
+}
+
+
+TEST_CASE("Autostop: the master equation of a driven, decaying qubit stops by itself in its steady state — #60", "[physics][master][qbit][autostop]")
+{
+  // The same steady state. The approach to it is at the rate γ, so the lines, a time 1 apart, come to agree to 1e-8
+  // at t = 34: the run asked to go on to 1000 ends there, with the steady state to about that precision.
+  const double delta=.5, gamma_m=.5;
+  const dcomp eta{.6,-.3};
+  const double p=sqrAbs(eta)/(sqr(gamma_m)+sqr(delta)+2*sqrAbs(eta));
+  const dcomp sigmaSteady{eta*(1-2*p)/dcomp{gamma_m,-delta}};
+
+  for (Picture picture : pictures) {
+    const auto [dim,ha,li,ev,ex,descr]=qbit::make(delta,eta,gamma_m,0.,json::object{},picture);
+
+    DeterministicRun r{1000.,1.};
+    r.p.autoStopRepetition=3; r.p.autoStopEpsilonRel=1e-8; r.p.autoStopEpsilonAbs=1e-12;
+    const Integrated stopped{integrate<1>(ha,li,ev,ex,DensityOperator<1>{qbit::init(dcomp{0.})},r)};
+
+    CAPTURE(pictureName(picture),stopped.times.back());
+    CHECK(stopped.times.back()>30.); CHECK(stopped.times.back()<60.);
+    CHECK_THAT(stopped.values.back()[0], Catch::Matchers::WithinAbs(1-p,1e-7));
+    CHECK(std::abs(dcomp{stopped.values.back()[1],stopped.values.back()[2]}-sigmaSteady)<1e-7);
+
+    // The rule, on what was streamed: the last line agrees with each of the three before it, the population as a
+    // real number and ⟨σ⟩ as a complex one, and the line before the last did not yet do so
+    const auto agree = [&] (size_t i, size_t j) {
+      const auto& a=stopped.values[i]; const auto& b=stopped.values[j];
+      const dcomp sa{a[1],a[2]}, sb{b[1],b[2]};
+      return std::abs(a[0]-b[0])<=1e-12+1e-8*std::max(std::abs(a[0]),std::abs(b[0])) && std::abs(sa-sb)<=1e-12+1e-8*std::max(std::abs(sa),std::abs(sb));
+    };
+    const size_t last=stopped.values.size()-1;
+    CHECK( (agree(last-3,last) && agree(last-2,last) && agree(last-1,last)) );
+    CHECK(!(agree(last-4,last-1) && agree(last-3,last-1) && agree(last-2,last-1)));
+
+    // without the repetition the run goes to its end
+    DeterministicRun whole{80.,1.};
+    CHECK(integrate<1>(ha,li,ev,ex,DensityOperator<1>{qbit::init(dcomp{0.})},whole).times.back()==80.);
   }
 }
 

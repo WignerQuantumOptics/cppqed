@@ -37,9 +37,9 @@ C++QED is explicitly **not** designed for interactive prototyping (Jupyter noteb
 This intent is expressed at every level of the design:
 - The **highest-level user interface is an API for writing executables** — `Pars` structs + `run()`, not a scripting interface
 - The **command-line parameter machinery** (`Pars.h`) is designed for `--option value` invocation, making job array submission trivial
-- The **`run()` function** handles checkpointing, resumption, autostopping (currently broken, see §7.1), and structured logging — all essential for long HPC jobs
+- The **`run()` function** handles checkpointing, resumption, autostopping, and structured logging — all essential for long HPC jobs
 - The **compile-time tensor product structure** means you pay the compilation cost once, then run efficiently many times — the right trade-off for production use
-- **QJMC ensemble parallelism** in HTC: the natural model is submitting N independent single-trajectory jobs (`nTraj=0`) and averaging results in post-processing, rather than running N trajectories in a single process
+- **QJMC ensemble parallelism** in HTC: the natural model is submitting N independent single-trajectory jobs (`nTraj=0`) and averaging results in post-processing. `--nTraj N` runs an ensemble in one process instead, one trajectory after the other, and streams the expectation values in the density operator of the ensemble, which it forms at each output: for systems whose density operator fits in memory (§3.5)
 
 C++QED targets the regime where interactive frameworks break down: Hilbert spaces with millions of dimensions, parameter studies requiring thousands of runs, and trajectories requiring days of compute time on cluster nodes.
 
@@ -143,7 +143,7 @@ time_keeper              has getTime()
       adaptive                 uniform_step + adaptive_steppable
 ```
 
-`uniform_step` does not require `step()`: an `Ensemble` advances its trajectories but has no single step of its own. The free function `advance` supplies `advance()` for everything that is `adaptive_steppable`.
+`uniform_step` does not require `step()`: an `Ensemble` advances its trajectories but has no single step of its own, so it has no dc mode. It streams at intervals of time (by default at the default `--Dt`), and `--dc` on its command line stops the run. The free function `advance` supplies `advance()` for everything that is `adaptive_steppable`.
 
 The `run()` function template is the primary user-facing entry point. All mode selection (`RLT`, `SFT`) is via template parameters — zero branching overhead in the hot loop.
 
@@ -191,13 +191,20 @@ State files are uncompressed binary archives (bzip2 compression was removed in M
 
 **Output precision:** `--precision N` — number of significant digits.
 
-**Autostopping** — detects convergence to steady state via sliding window. **Currently broken** with the labelled Hana-tuple TDPs (see §7.1); pass `trajectory::observerNoOp` instead:
+**Autostopping** ([#60](https://github.com/WignerQuantumOptics/cppqed/issues/60)). A run stops by itself when what it streams doesn't change any more, if asked to:
 
 | Parameter | Effect |
 |---|---|
-| `--autoStopRepetition N` | Stop when TDP converges: same value N consecutive times within tolerance (0 = disabled) |
-| `--autoStopEpsilonRel` | Relative tolerance for convergence |
-| `--autoStopEpsilonAbs` | Absolute floor — components below this are not compared |
+| `--autoStopRepetition N` | The run stops at the first streamed line that agrees with each of the N lines before it (0, the default: never) |
+| `--autoStopEpsilonRel` | The relative tolerance of that agreement |
+| `--autoStopEpsilonAbs` | The absolute tolerance, for values around zero |
+
+Two lines agree if each of their values does: $|a-b|\le\varepsilon_\text{abs}+\varepsilon_\text{rel}\max(|a|,|b|)$, a complex value compared as a complex number, so that a part of it that is zero up to noise doesn't count on its own (`agreeTDP`). The whole window of N lines is compared, not its average: a value that oscillates passes through its average twice in a period, and a line that happens to fall there would stop the run. (v2 compared with the average.)
+
+- The stopped run says `# Stopping criterion has been reached`, writes its outro and saves its state, as a run that reached `--T`. Resubmitted, it continues from that state, and stops again as soon as it has the lines to tell, N+1 of them.
+- What "doesn't change" means depends on what is streamed and how often. Lines close in time agree without any steady state, so this is for Dt mode, with an interval over which the system would change. The tolerances of the ODE engine have to be tighter than those of the stop, or its errors keep the lines apart.
+- The master equation and the average of an ensemble come to rest in their steady state (the latter up to its fluctuations, which the tolerance has to allow for). A single quantum-jump trajectory does only where it has no more jumps to make.
+- An observer given to `run()` takes the place of autostop (§3.4.3).
 
 #### 3.4.2 HPC/HTC Production Workflow
 
@@ -210,7 +217,7 @@ The introduction written by `streamSwitch[0]` records the full command line and 
 - `advance(traj, deltaT)` drives the trajectory for exactly `deltaT` by repeatedly calling `step()` — the loop handles the final partial step correctly
 - `CommentingStream` prefixes log lines with `#`, interleaving data and logs in the same file while keeping them distinguishable
 - `returnStreamedArray=true` accumulates all streamed TDPs into a returned `DataStream` — enables programmatic use of `run()` beyond pure file I/O
-- The `observer` callback receives each TDP at streaming time — `AutostopHandlerGeneric` is the intended default (currently broken, §7.1); custom observers can be passed for e.g. online analysis
+- The `observer` callback receives each TDP at streaming time. Without one, `run()` makes an `AutostopHandlerGeneric` from the parameters, which does nothing unless `--autoStopRepetition` is set. An observer given explicitly takes its place: `trajectory::observerNoOp` for a run that must not stop by itself, or one of your own for e.g. online analysis. It ends the run by throwing `StoppingCriterionReachedException`
 
 **Open items:**
 - TODO at line 349: unify observer, datastreamer, TDP calculation, `DataStream` return, and state streaming into a single `OBSERVER` concept
@@ -218,18 +225,20 @@ The introduction written by `streamSwitch[0]` records the full command line and 
 
 ### 3.5 StochasticTrajectory.h
 
-Physics-agnostic, lives in CPPQEDutils. Defines the `stochastic` concept and the `Ensemble` class.
+Physics-agnostic, lives in CPPQEDutils. Defines `ParsStochastic` (`--nTraj`, on top of the parameters of the random number generator) and the `Ensemble` class ([#59](https://github.com/WignerQuantumOptics/cppqed/issues/59)).
 
-The `stochastic` concept extends `uniform_step` with:
-- `EnsembleAverageResult` — type of the accumulated ensemble average (e.g. `DensityOperator<RANK>`)
-- `EnsembleAverageElement` — type of a single trajectory's contribution (e.g. `const StateVector<RANK>&`)
-- `averaged(t)` — returns the trajectory's contribution to the average
+`Ensemble<SingleTrajectory, TDP_Calculator>` is a set of trajectories with a function that says what to stream of them. It is itself a `uniform_step`, so it is passed to `run()` like a single trajectory:
 
-`Ensemble<SingleTrajectory, TDP_Calculator>` is itself a `uniform_step` — it can be passed directly to `run()` without special-casing. Serial evolution is a plain loop over `trajs`. Recursive design: since `Ensemble` satisfies `stochastic`, it can be an element of a larger `Ensemble`.
+- `advance(e, deltaT)` advances every trajectory by the same interval, one after the other. Its log has what each trajectory logged underway (its jumps), under the index of the trajectory.
+- `temporalDataPoint(e)` is `tdpCalculator(time, trajs)`: what makes an average is up to the trajectories and the calculator. Between two outputs nothing is averaged.
+- The state file has the number of trajectories and then the state of each, with its random number engine and its log, so an ensemble continues bit for bit like a single trajectory. A state continues an ensemble of the same size only.
+- The intro has the number of trajectories and the intro of the first one, the outro that of every trajectory, in their order.
+- An initial condition that is an array on its own (`--initialFileName`) is that of every trajectory.
 
-`AverageTrajectories<SingleTrajectory>` is a customization point (traits class) for how trajectories are averaged. The default naive implementation assumes `EnsembleAverageElement` is additive and divisible by `double`. The `EnsembleAverageResult&` first argument is a pre-allocated output buffer — specializations use it to avoid repeated allocation (e.g. accumulating `|psi><psi|` dyads into a pre-allocated `DensityOperator`).
+The convention for averaging is one free function, `addToAverage(trajectory, result, weight)`. A quantum-jump trajectory adds $w\,|\psi\rangle\langle\psi|/\|\psi\|^2$ to a density operator; the `Ensemble` has the function as well, and passes the call on to its trajectories with the weight divided among them. So an ensemble of ensembles is averaged like the trajectories in it, without the averages in between ever being formed. (This replaced the traits class `AverageTrajectories` and the types `EnsembleAverageResult` and `EnsembleAverageElement`.)
 
-**Lazy ensemble averaging:** between streaming steps the buffer is never touched. At each streaming point, `temporalDataPoint` calls `tdpCalculator(getTime(e), averaged(e))`, which accumulates into the buffer and immediately passes it as `LDO<DensityOperator,RANK>` to `calculateExpectationValues`. The same `ExpectationValues` functional works identically for a single pure state, a single mixed state, or an ensemble average — `LDO` abstracts over all cases.
+**Streams of random numbers.** Trajectory `i` of an ensemble of `nTraj` in the run `--prngStream p` takes the stream `p·nTraj + i` (`randomutils::streamOrdinal`, the one place where ordinals become streams). Runs with different `--prngStream` and the same `--nTraj` share no stream, so the tasks of a job array are numbered one after the other, with ensembles as with single trajectories. A single trajectory is an ensemble of one: its stream is `--prngStream` itself. The intro of a run has the ordinal of the stream of its (first) trajectory.
+
 
 ### 3.6 Subnormals.h
 
@@ -331,7 +340,7 @@ A trajectory type satisfies `adaptive` and composes `ode::Base` with physics fro
 Shared infrastructure:
 
 - `initialTimeStep(h, d)` — estimates a good initial ODE timestep as 0.1 / max|H|psi>| by probing the Hamiltonian with a uniform state
-- `TDP_DensityOperator<RANK,EV>` — the `tdpCalculator` used by `Ensemble`: wraps an `ExpectationValues` functional and calls `calculateExpectationValues` with `LDO<DensityOperator,RANK>`. This is the bridge between the ensemble averaging machinery and the `quantumdynamics` layer.
+- `TDP_DensityOperator<RANK,EV>` — wraps an `ExpectationValues` functional and calls `calculateExpectationValues` with `LDO<DensityOperator,RANK>`. Not used at present: it carries the outline of the entanglement measures, which are not ported. (An ensemble of quantum-jump trajectories has its calculator in `qjmc::EnsembleAverage`, §4.4.3.)
 
 #### 4.4.2 Master.h
 
@@ -368,18 +377,12 @@ Tests (`tests/physics/testMaster.cc`): every superoperator against $J\rho J^\dag
 
 Implements single quantum-jump Monte Carlo trajectories. Templated on `qjmc::Algorithm` with two specializations.
 
-`QuantumJumpMonteCarloBase<RANK,HA,EV,EX,OE,RandomEngine>` holds all shared state: `ha`, `li`, `ev`, `ex` (the exact propagator in whose picture `ha` is), `psi`, `oe` (ODE engine), `re` (random engine), logging, serialization, `calculateRates()`, `performJump()`, `averaged()` (returns `const StateVector<RANK>&`).
-
-```
-EnsembleAverageElement = const StateVector<RANK>&
-EnsembleAverageResult  = DensityOperator<RANK>
-```
-
+`QuantumJumpMonteCarloBase<RANK,HA,EV,EX,OE,RandomEngine>` holds all shared state: `ha`, `li`, `ev`, `ex` (the exact propagator in whose picture `ha` is), `psi`, `oe` (ODE engine), `re` (random engine), logging, serialization, `calculateRates()`, `performJump()`, `addToAverage()` (adds the normalized state to the density operator of an ensemble).
 **Choice of random engine — critical for ensemble correctness:**
 
 For parallel QJMC ensemble simulations, `std::mt19937` is **not recommended** — Mersenne Twister is designed for a single sequential stream, and seeding multiple instances with nearby seeds (e.g. `seed+i`) does not guarantee statistical independence between trajectories. Correlated random sequences can introduce systematic bias in ensemble averages.
 
-The correct choice is **`pcg64`** (Permuted Congruential Generator), which supports provably independent parallel streams via a stream parameter. `randomutils::EngineWithParameters<pcg64>` encapsulates this: each trajectory gets a different `prngStream` ordinal, guaranteeing independence. `incrementForNextStream(p)` increments the stream ordinal between trajectory initializations in `makeEnsemble`. `Xoshiro256PlusPlus` is fetched and can be serialized, but it has no `Pars` specialization and no (seed, stream) constructor, so it cannot be used in QJMC as it is.
+The correct choice is **`pcg64`** (Permuted Congruential Generator), which supports provably independent parallel streams via a stream parameter. `randomutils::EngineWithParameters<pcg64>` encapsulates this: each trajectory gets its own stream ordinal, `randomutils::streamOrdinal(prngStream, nTraj, i)` (§3.5). `Xoshiro256PlusPlus` is fetched and can be serialized, but it has no `Pars` specialization and no (seed, stream) constructor (its streams come from `jump()`), so it cannot be the engine of a trajectory as it is.
 
 `std::mt19937` has no `Pars` specialization in `Random.h` — `pcg64` is the intended production engine.
 
@@ -394,13 +397,13 @@ The correct choice is **`pcg64`** (Permuted Congruential Generator), which suppo
 
 v2's **stepwise** algorithm (Comp. Phys. Comm. 238:88 2019) is not ported to v3 (decided 2026-12), and its code, which no longer compiled, is removed ([#58](https://github.com/WignerQuantumOptics/cppqed/issues/58)). It evolved by one ODE step, renormalized, and decided on a jump from the rates and the step size, with an error proportional to its `dpLimit`.
 
-`AverageTrajectories` specialization for QJMC:
-```cpp
-rho = dyad(trajs[0].psi, trajs[0].psi);
-for each remaining traj: addTo(traj.psi, rho);
-rho /= nTraj;
-```
-Accumulates `|ψk⟩⟨ψk|` directly into the pre-allocated `DensityOperator` buffer — no intermediate density matrices allocated.
+**Ensembles in one process** ([#59](https://github.com/WignerQuantumOptics/cppqed/issues/59)). `quantumtrajectory::run` makes one with `--nTraj N` (`qjmc::makeEnsemble<a,OE>(ha, li, ev, ex, descr, psi, p)`): N trajectories from the same initial state, which is copied into each, with the streams of random numbers of §3.5.
+
+- What it streams are the expectation values in the density operator of the ensemble (`qjmc::EnsembleAverage`), $\rho=\frac1N\sum_k|\psi_k\rangle\langle\psi_k|/\|\psi_k\|^2$, formed at each output without an intermediate dyad. Each state counts with its own norm, which decays between its jumps. For the streamed values, which are linear in ρ, this is the average of what the trajectories would stream each by itself.
+- That takes N·dim² operations at each output and dim² of memory. An ensemble in one process is for a system whose density operator fits in memory, and for an output that is not too dense. Beyond that, run the trajectories as jobs of their own and average what they stream: with the stream ordinals above the two give the same trajectories (`tests/regression/ensemble.py`).
+- The trajectories share the system (`qjmc::SharedSystem`: Hamiltonian, expectation values, propagator), which the ensemble owns on the heap if it was made from rvalues, and refers to otherwise, like a single trajectory. The terms of a Hamiltonian in the interaction picture and the propagators cache what they calculated for the last τ (§4.5.2), and calculate again when the next trajectory comes with its own, so one system serves any number of trajectories that take their turns. Trajectories running at once, in threads, would need a copy each.
+- Not ported from v2: the histogram of the jumps of an ensemble (`EnsembleLogger`, with its options `--nBins` and `--nJumpsPerBin`, which did nothing in v3 and are gone). The outro has the jumps of every trajectory.
+
 
 ### 4.5 structure layer (→ `quantumdynamics`)
 
@@ -875,10 +878,9 @@ int main(int argc, const char* argv[])
     {"system","Jaynes-Cummings"}, {"qubit",descrQ}, {"mode",descrM}, {"g",g}
   };
 
-  // observerNoOp must be passed explicitly — template default argument deduction
-  // does not work for AH, so the default in quantumtrajectory::run is dead code
+  // a single trajectory, or with --nTraj an ensemble; it stops by itself if --autoStopRepetition asks for that
   quantumtrajectory::run<qjmc::Algorithm::integrating, ODE_EngineBoost>(
-    ha, li, ev, ex, descr, std::move(psi), pt, trajectory::observerNoOp);
+    ha, li, ev, ex, descr, std::move(psi), pt);
 }
 ```
 
@@ -888,14 +890,12 @@ int main(int argc, const char* argv[])
 - `operator%` builds the rank-2 tensor product initial state from rank-1 subsystem states (the direct product, spelled `%` for states as for operators, #94)
 - `Broadcaster` does all axis-embedding; `JaynesCummings` slots in as a third Hana element
 - `quantumdynamics::concatenate` bypassed due to constexpr bug — manual `push_back` used instead
-- `trajectory::observerNoOp` must be passed explicitly (template deduction limitation)
+- `run()` takes an observer as an optional last argument; without one the parameters decide on autostop
 - `pcg64` used throughout for parallel-safe PRNG with independent streams
 
 **Known issues encountered during first compilation (April 2026):**
 - `qjmc::Pars` requires two template arguments: `<Algorithm, RandomEngine>`
 - `quantumdynamics::concatenate` fails with non-constexpr arguments — see bug in section 7.1
-- `quantumtrajectory::run` default observer argument is dead code — must pass explicitly
-- `AutostopHandlerGeneric` incompatible with Hana tuple TDPs — bypassed via `observerNoOp`
 
 ---
 
@@ -903,21 +903,18 @@ int main(int argc, const char* argv[])
 
 ### 7.1 Known Bugs
 
-The complete list is the [issue tracker](https://github.com/WignerQuantumOptics/cppqed/issues), where every bug carries a severity label. The ones that change results or runs today:
-
-- **`AutostopHandlerGeneric`** in `Trajectory.h`: uses `std::ranges::fill`, arithmetic, and `abs()` directly on `TDP` — assumes `TDP` is a homogeneous numeric range like `std::valarray<dcomp>`. Broken when `TDP` is a Hana tuple of labelled `slv_ns::_` values (the current representation). This is a half-finished update: the TDP type was upgraded from `std::valarray` to a labelled Hana tuple, but `AutostopHandlerGeneric` was not updated to match. Workaround: pass `observerNoOp` explicitly to `run()`. Fix: either make `AutostopHandlerGeneric` work with Hana tuples via `hana::for_each`, or flatten TDP to `std::valarray<double>` before passing to it.
-- **`quantumtrajectory::run` default observer**: the default argument `AH&& observer = trajectory::observerNoOp` is dead code — C++ template deduction does not consider default arguments, so `AH` cannot be deduced and the caller must always pass the observer explicitly. The default should be removed to avoid confusion.
+The complete list is the [issue tracker](https://github.com/WignerQuantumOptics/cppqed/issues), where every bug carries a severity label. None that changes results or runs is known at the moment: autostop and the ensembles in one process, the last two of this kind, work again (#60, #59).
 
 ### 7.2 High Priority: Unimplemented
 
-- **`makeEnsemble`** in `QuantumJumpMonteCarlo.h` — commented out, ensemble runs currently disabled.
+Nothing at the moment.
 
 ### 7.3 Other Unimplemented / Stub
 
 - `broadcastFor` in `SliceIterator.h` — generic functional primitive for applying `f` across matching slices of multiple arrays
 - `compose()` in `Hamiltonian.h` — interaction Hamiltonian composition for binary/composite systems
 - `Placeholder` slicing generalization beyond `RANK==2`
-- `InitializeEnsembleFromArrayOnlyArchive` for QJMC — just throws; design question unresolved
+- An ensemble initialized from an archive of several arrays, or by sampling a density operator: a single array is the initial condition of every trajectory (`readEnsembleFromArrayOnlyArchive`)
 
 ### 7.4 Design Improvements Under Consideration
 
@@ -942,8 +939,8 @@ A clean, comprehensive test suite is a prerequisite for both confident developme
 
 - **cppqed-multidiagonal** has its own Catch2 v3 suite: the arrays, the complex helpers, and the operator algebra against dense matrices. Its CI runs it in Debug and Release on GCC and Clang, with sanitizers and with a downstream consumer project.
 - **C++QED** (`tests/`, run by `ctest` and by CI):
-  - `tests/unit/` (target `cppqedTests`, Catch2 v3): the Mode, Qbit and Spin operators against dense matrices; the non-Hermitian Hamiltonians of Mode and Qbit against their jump operators, thermal equilibrium of both along a trajectory, the normalization of the initial state, and the log of the jumps; the `Broadcaster` in a system of three subsystems and nested in another one, and that what it returns owns its leaf; the exact propagator, a term in the interaction picture against $U(-\tau)AU(\tau)$ with dense matrices, the split of a subsystem's Hamiltonian for each picture, and the instant of a quantum jump against its closed formula; the tolerances and the edge cases of the ODE engine, and a driven, damped oscillator followed to 1000 random instants; what the type system refuses, as `static_assert`s on the constraints (the axes of a `Broadcaster`, the rank of every term of a Hamiltonian, the number of indices of a view, the rank of what a trajectory is made from); that the `Pars` objects cannot be copied; the particle: its grids, the algebra of the mode functions and their operators on the grid (also that the square of the truncated $\cos Kx$ is not the truncation of $\cos^2Kx$), its parameters and its initial states; the multilevel system: its lists of transitions as parameters (read whole, written back, refused when malformed), its operators and Hamiltonian against dense matrices, the labels of its populations, and what it refuses; that subnormal numbers are flushed to zero from the start of an executable, also in a thread it starts, and that the query tells when they are not; the slice order, and slicing, broadcasting and `partialTrace` of views with an offset of their own; the framework headers compiled into two translation units, which catches non-inline definitions.
-  - `tests/regression/`: `jc_qjmc` against a stored reference trajectory; its continuation from the state file (a killed job resubmitted, a run stopped and continued compared bit for bit with one never stopped, and the cases in which a run must refuse to continue), and the same for `jc_master`; both executables in the interaction picture, its unitary part, the Schrödinger picture and mixed, compared with each other; and the same comparison of the pictures for `lambda_qjmc` and `particle_cavity_qjmc`; that an unknown option stops the run; which streaming mode `--dc`, `--Dt` and `--NDt` select; and that the intro of a run says that subnormal numbers are flushed to zero.
+  - `tests/unit/` (target `cppqedTests`, Catch2 v3): the Mode, Qbit and Spin operators against dense matrices; the non-Hermitian Hamiltonians of Mode and Qbit against their jump operators, thermal equilibrium of both along a trajectory, the normalization of the initial state, and the log of the jumps; the `Broadcaster` in a system of three subsystems and nested in another one, and that what it returns owns its leaf; the exact propagator, a term in the interaction picture against $U(-\tau)AU(\tau)$ with dense matrices, the split of a subsystem's Hamiltonian for each picture, and the instant of a quantum jump against its closed formula; the tolerances and the edge cases of the ODE engine, and a driven, damped oscillator followed to 1000 random instants; what the type system refuses, as `static_assert`s on the constraints (the axes of a `Broadcaster`, the rank of every term of a Hamiltonian, the number of indices of a view, the rank of what a trajectory is made from); that the `Pars` objects cannot be copied; the particle: its grids, the algebra of the mode functions and their operators on the grid (also that the square of the truncated $\cos Kx$ is not the truncation of $\cos^2Kx$), its parameters and its initial states; the multilevel system: its lists of transitions as parameters (read whole, written back, refused when malformed), its operators and Hamiltonian against dense matrices, the labels of its populations, and what it refuses; that subnormal numbers are flushed to zero from the start of an executable, also in a thread it starts, and that the query tells when they are not; the slice order, and slicing, broadcasting and `partialTrace` of views with an offset of their own; an ensemble in one process: its density operator against the normalized states, the stream of random numbers of each trajectory and that it evolves to the last digit as it does alone, its state through an archive, an initial condition from an array, its logs, and an ensemble of ensembles against the flat one; autostop, with a trajectory in closed form: when two lines agree, that a run stops at the line the rule gives, that an observer takes its place, and that an oscillation is not taken for a steady state; the framework headers compiled into two translation units, which catches non-inline definitions.
+  - `tests/regression/`: `jc_qjmc` against a stored reference trajectory; its continuation from the state file (a killed job resubmitted, a run stopped and continued compared bit for bit with one never stopped, and the cases in which a run must refuse to continue), and the same for `jc_master`; both executables in the interaction picture, its unitary part, the Schrödinger picture and mixed, compared with each other; and the same comparison of the pictures for `lambda_qjmc` and `particle_cavity_qjmc`; an ensemble (`--nTraj`) against its trajectories run one by one with the streams of the mapping, in what is streamed and in the jumps, and its continuation from the state file, bit for bit; `jc_master` stopping by itself in its steady state, the rule checked on the output; that an unknown option stops the run; which streaming mode `--dc`, `--Dt` and `--NDt` select; and that the intro of a run says that subnormal numbers are flushed to zero.
 
   - `tests/physics/` (in the same binary, tag `[physics]`): physics against analytic results. Trajectories that are deterministic against closed formulas, to 1e-7: a driven, damped mode stays in a coherent state of amplitude $\alpha(t)$; Rabi oscillations of a qubit; the vacuum Rabi oscillation of the Jaynes–Cummings system at $2|g|\sqrt{n+1}$. Ensembles of trajectories against the master equation, to 5 standard errors: a strongly driven, decaying qubit (the regime of the Mollow triplet), a mode going to thermal equilibrium, and Jaynes–Cummings with drive, detunings and losses. The reference (`Physics.h`) integrates the master equation with dense matrices built from the definitions alone, so it shares nothing with the framework's operators, non-Hermitian Hamiltonians or Broadcasters.
 
@@ -1121,7 +1118,7 @@ The main framework paper, citing Paper 1 for the `MultiDiagonal` component.
 | `SliceIterator.h` | Compile-time axis slicing and partial trace machinery |
 | `ODE.h` | Adaptive ODE engine (Boost.Odeint wrapper) |
 | `Trajectory.h` | Generic trajectory run/stream/checkpoint driver |
-| `StochasticTrajectory.h` | `stochastic` concept, `Ensemble`, `AverageTrajectories` customization point |
+| `StochasticTrajectory.h` | `ParsStochastic` (`--nTraj`), `Ensemble`, the `addToAverage` convention |
 | `Pars.h` / `Pars.cc` | Parameter machinery: popl extension with `mod` namespacing and JSON serialization |
 | `Subnormals.h` / `Subnormals.cc` | Subnormal numbers flushed to zero from the start of every executable; the query that the intro of a run reports |
 
@@ -1142,7 +1139,7 @@ The main framework paper, citing Paper 1 for the `MultiDiagonal` component.
 |---|---|
 | `QuantumTrajectory.h` | Shared infrastructure: `initialTimeStep`, `TDP_DensityOperator` |
 | `Master.h` | Lindblad master equation on `DensityOperator`, reusing state-vector broadcast operations (§4.4.2) |
-| `QuantumJumpMonteCarlo.h` | QJMC, the integrating algorithm with its forward-only search for the jump, `AverageTrajectories` specialization |
+| `QuantumJumpMonteCarlo.h` | QJMC, the integrating algorithm with its forward-only search for the jump, `makeEnsemble` and the average of an ensemble |
 
 ### 9.5 CPPQEDcore / quantumdynamics
 | File | Description |

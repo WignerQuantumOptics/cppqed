@@ -35,7 +35,7 @@ If you are exploring a new system interactively, use QuTiP. If you are running t
 - **C++20 concepts and Boost.Hana sequences** replace the v2 template metaprogramming maze. Composite system Hamiltonians are heterogeneous Hana tuples; composition is recursive and zero-overhead.
 - **Multi-diagonal sparse operators.** The generators of quantum-optical dynamics (ladder, number, Kerr, two-photon drive, Jaynes–Cummings coupling) are multi-diagonal in the Fock basis; the unitaries they generate (displacement, squeezing) are not. `MultiDiagonal` is closed under composition, direct product, and Hermitian conjugation, with exact offset arithmetic.
 - **Unified trajectory driver.** A single `run()` function handles checkpointing, the continuation of a finished run, adaptive output density, and structured JSON logging. A killed job that is resubmitted goes on from its last saved state (`--sdf`); without one it stops with an error instead of starting over. (Not there yet: autostopping at steady state is broken.)
-- **QJMC ensemble parallelism.** The natural HTC model: submit N independent single-trajectory jobs; average in post-processing. `pcg64` provides provably independent parallel streams.
+- **QJMC ensemble parallelism.** The natural HTC model: submit N independent single-trajectory jobs; average in post-processing. `pcg64` provides provably independent parallel streams. For a system whose density operator fits in memory, `--nTraj N` runs the ensemble in one process and streams its average; the streams of random numbers are numbered so that both ways give the same trajectories.
 - **Interaction picture with a continuous reset.** The free evolution of each subsystem, its detuning and its decay, is propagated exactly, and the ODE integrates only the terms that move quanta, with coefficients updated diagonal by diagonal. After every step the state is back in the Schrödinger picture, so the factors of a decaying propagator never accumulate. An explicit integrator's step is then no longer bound by the fastest free frequency of the truncated space, which grows with the cutoff. At equal accuracy, a driven mode takes the same number of right-hand-side evaluations at a cutoff of 32 as at 1024, where the Schrödinger picture takes 35 times more and 35 times as long, and a mode that only decays takes hundreds of times fewer ([measurements](benchmarks/picture/README.md)). It is an option for each subsystem (`--picture`), because a small, strongly driven system can be faster in the Schrödinger picture, by up to 2.7 times in the same measurements.
 - **Master equation.** Lindblad master equation on full density operators, using the same `H/i` convention and non-Hermitian picture as QJMC — state-vector operations are broadcast directly over density operator indices, so a system written for trajectories runs under the master equation unchanged (`examples/jc_master.cc`), in the interaction picture as well. It is tested against an independent integration with dense matrices, against closed formulas, and against ensembles of trajectories.
 
@@ -54,7 +54,7 @@ CPPQEDutils/                    Generic scaffolding
   SliceIterator.h                 Compile-time axis slicing
   ODE.h                           Adaptive ODE engine (Boost.Odeint / RKCK54)
   Trajectory.h                    run() driver: streaming, checkpointing
-  StochasticTrajectory.h          Ensemble and stochastic trajectory concepts
+  StochasticTrajectory.h          Ensemble: trajectories averaged in one process
   Pars.h                          Command-line / JSON parameter machinery
 
 CPPQEDcore/
@@ -130,7 +130,7 @@ int main(int argc, const char* argv[])
   quantumtrajectory::run<qjmc::Algorithm::integrating, ODE_EngineBoost>(
     ha, li, hana::make_tuple(bQ(evQ), bM(evM)), hana::make_tuple(bQ(exQ), bM(exM)),
     json::object{{"system","Jaynes-Cummings"},{"qubit",descrQ},{"mode",descrM},{"g",g}},
-    std::move(psi), pt, trajectory::observerNoOp);
+    std::move(psi), pt);
 }
 ```
 
@@ -212,7 +212,7 @@ Two papers are in preparation for *SciPost Physics Codebases*:
 
 ## Status
 
-C++QED v3 is under active development. The Jaynes-Cummings example runs as a quantum-jump trajectory (`jc_qjmc`) and under the master equation (`jc_master`). CI checks the trajectory against a stored reference, and both against analytic results and against each other. Both run in the interaction picture or in the Schrödinger picture, with the same results. A multilevel atom, whose driven, decaying and cavity-coupled transitions are given on the command line, runs with a cavity (`lambda_qjmc`), and is checked against Raman transitions, the dark state and the master equation; `ca40_cavity_qjmc` is a ⁴⁰Ca⁺ ion with the phonons of its motion in a trap and a cavity mode. A particle moving along a cavity runs as well (`particle_cavity_qjmc`): the motional degree of freedom in momentum space, whose kinetic energy the exact propagator takes, checked against free propagation, oscillation in a lattice, and the limits of a heavy atom and of a fixed photon number. Not working yet: ensembles within one process, and autostopping. v2's stepwise QJMC algorithm is not ported. Open items are tracked in the [issue tracker](https://github.com/WignerQuantumOptics/cppqed/issues) and described in the [Developer Guide](https://wignerquantumoptics.github.io/cppqed/) (§7).
+C++QED v3 is under active development. The Jaynes-Cummings example runs as a quantum-jump trajectory (`jc_qjmc`) and under the master equation (`jc_master`). CI checks the trajectory against a stored reference, and both against analytic results and against each other. Both run in the interaction picture or in the Schrödinger picture, with the same results. A multilevel atom, whose driven, decaying and cavity-coupled transitions are given on the command line, runs with a cavity (`lambda_qjmc`), and is checked against Raman transitions, the dark state and the master equation; `ca40_cavity_qjmc` is a ⁴⁰Ca⁺ ion with the phonons of its motion in a trap and a cavity mode. A particle moving along a cavity runs as well (`particle_cavity_qjmc`): the motional degree of freedom in momentum space, whose kinetic energy the exact propagator takes, checked against free propagation, oscillation in a lattice, and the limits of a heavy atom and of a fixed photon number. An ensemble of trajectories runs in one process with `--nTraj`, checked against its trajectories run one by one and against the master equation, and a run stops by itself in its steady state with `--autoStopRepetition`. v2's stepwise QJMC algorithm is not ported. Open items are tracked in the [issue tracker](https://github.com/WignerQuantumOptics/cppqed/issues) and described in the [Developer Guide](https://wignerquantumoptics.github.io/cppqed/) (§7).
 
 ---
 

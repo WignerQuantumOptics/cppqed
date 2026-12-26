@@ -4,8 +4,8 @@
 
 usage: continuation.py EXECUTABLE [OPTION VALUE]...
 
-The options replace those of the system below: the master equation, whose state has the square of the size, is
-tested with a smaller cutoff.
+The options replace those of the system below, or are added to them: the master equation, whose state has the square
+of the size, is tested with a smaller cutoff, and an ensemble of trajectories in one process with --nTraj (#59).
 
 A run continues an earlier one when its trajectory file exists. The scenarios:
 
@@ -187,7 +187,10 @@ def stopped(executable):
 def main():
     executable = os.path.abspath(sys.argv[1])
     for option, value in zip(sys.argv[2::2], sys.argv[3::2]):
-        SYSTEM[SYSTEM.index(option) + 1] = value
+        if option in SYSTEM:
+            SYSTEM[SYSTEM.index(option) + 1] = value
+        else:
+            SYSTEM.extend([option, value])
     failed = 0
     for scenario in (killed, no_state, foreign_state, stale_state, ndt, stopped):
         with tempfile.TemporaryDirectory() as directory:

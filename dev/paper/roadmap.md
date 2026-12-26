@@ -11,9 +11,8 @@ is being finalized.
 
 **Status, 2026-12-26:** Phase 0 is decided, and Phases 1, 2 (the master equation) and 3 (the interaction
 picture) are done. So are the multilevel system (#101), the one port that the example of the main text waited
-for, and Phase 5 (the motional degree of freedom, #63), in the order András set on 2026-12-26. Phase 4
-(ensembles and autostop) is next; after it every port that the paper needs is in, and Phase 6 (evidence) can
-start.
+for, Phase 5 (the motional degree of freedom, #63) and Phase 4 (ensembles and autostop, #59 and #60), in the
+order András set on 2026-12-26. Every port that the paper needs is in; Phase 6 (evidence) is next.
 
 There are no dates here. The order and the dependencies are fixed below; the pace is András's to set
 (the organization's *Target date* issue field can carry dates once he does).
@@ -207,10 +206,33 @@ in the repository. Both hold.
 
 ### Phase 4: Ensembles and autostop (M4)
 
-#59 (if not done in Phase 2) and #60.
+Done 2026-12-26.
 
-✔ An ensemble converges to the master equation's result (a test of #52). Autostop has a test, and `run()`
-needs no explicit `observerNoOp`.
+~~#59 (if not done in Phase 2) and #60.~~
+- An ensemble in one process (`--nTraj`) is trajectories evolved one after the other, which share the system.
+  It streams the expectation values in the density operator of the ensemble, formed from the normalized
+  states at each output: N·dim² operations, so it is for systems whose density operator fits in memory. The
+  job array of single trajectories stays the path for large systems, and the two give the same trajectories:
+  trajectory i of the run `--prngStream p` takes the stream p·nTraj + i, which is the one mapping of ordinals
+  to streams that #59 asked for.
+- Averaging is one free function, `addToAverage`, in place of v2's traits class; an ensemble of ensembles is
+  averaged through it like a flat one.
+- Autostop compares a streamed line with each of the N lines before it, value by value over the labelled
+  tuple, a complex value as a complex number. v2 compared with the average of the window, which an oscillating
+  value passes through twice a period; the whole window is compared instead.
+- `run()` takes one observer or none; without one the parameters decide on autostop.
+- Not ported: the histogram of the jumps of an ensemble (the outro has the jumps of every trajectory). Left
+  for later: Xoshiro256++ as the engine of a trajectory, and time averaging along a trajectory (#82), which
+  would be an observer that also streams (#66).
+- **For the paper:** the convergence of an ensemble to the master equation with 1/√N can now be run in one
+  process (the convergence test among the dependencies above waited for this).
+
+✔ An ensemble converges to the master equation's result (a test of #52): the Jaynes–Cummings ensemble of 800
+trajectories, in one process, is 1.8 standard errors from the dense reference at most, and equals the average
+of its trajectories run one by one to 1e-14. (With 6400 and 25600 trajectories the largest deviation is 1.8
+and 1.1 standard errors; a set of 800 can be at 5 through the skewed distribution of ⟨n²⟩ alone.) Autostop has
+tests (the rule, a run of the master equation that stops in its steady state, an oscillation that doesn't
+stop it), and `run()` needs no explicit `observerNoOp`. Both hold.
 
 ### Phase 5: The motional degree of freedom (M5)
 
@@ -308,8 +330,8 @@ the code.
 
 ## 5. Risks
 
-- ~~**The motional degree of freedom is the long pole.**~~ It is in (2026-12-26). What is left of the ports is
-  Phase 4, which is small; the long items are now the benchmarks against three frameworks and the examples.
+- ~~**The motional degree of freedom is the long pole.**~~ It is in (2026-12-26), and so is Phase 4: no port is
+  left. The long items are now the benchmarks against three frameworks and the examples.
 - **D3 and D4 widen the path.** The example of the main text, the ion, brought the multilevel system (#101,
   done 2026-12-26), and a third framework to benchmark against means a third set of equivalent models to set up
   and check.

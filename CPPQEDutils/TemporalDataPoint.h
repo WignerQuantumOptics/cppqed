@@ -3,9 +3,10 @@
 
 #include "FrameworkTraits.h"
 
-#include <iostream>
-
+#include <algorithm>
+#include <cmath>
 #include <complex>
+#include <iostream>
 
 /// Double-precision complex number
 /** Even though it is a type, we name it this way because we would like it to closely resemble built-in types */
@@ -123,6 +124,25 @@ void renormTDP(slv_ns::_<label,dcomp >& tdp, double norm) {tdp.value/=norm;}
 inline void renormTDP(hana::tuple<>& , double ) {}
 
 void renormTDP(temporal_data_point auto& tdp, double norm) { hana::for_each( tdp, [=] (auto& v) { renormTDP(v,norm) ; } ); }
+
+
+/// Whether two streamed values agree within a relative and an absolute tolerance: |a−b| ≤ epsAbs + epsRel·max(|a|,|b|)
+/** A complex value is compared as a complex number, so that a part of it that is zero up to noise doesn’t count on its own */
+template <slv_ns::fs label, typename T>
+bool agreeTDP(const slv_ns::_<label,T>& a, const slv_ns::_<label,T>& b, double epsRel, double epsAbs)
+{
+  return std::abs(a.value-b.value) <= epsAbs+epsRel*std::max(std::abs(a.value),std::abs(b.value));
+}
+
+/// Two temporal data points agree if each of their values does
+template <temporal_data_point T> requires hana_sequence<T>
+bool agreeTDP(const T& a, const T& b, double epsRel, double epsAbs)
+{
+  bool res=true;
+  hana::for_each(hana::make_range(hana::size_c<0>,hana::length(a)),
+                 [&] (auto i) {res = res && agreeTDP(hana::at(a,i),hana::at(b,i),epsRel,epsAbs);});
+  return res;
+}
 
 
 template <slv_ns::fs label, typename T>

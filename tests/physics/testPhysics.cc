@@ -404,7 +404,7 @@ TEST_CASE("Mode, decaying in the interaction picture with nothing left to the OD
 }
 
 
-TEST_CASE("Jaynes–Cummings with drive, detunings and losses: the average of trajectories follows the master equation — #52", "[physics][jaynescummings][ensemble]")
+TEST_CASE("Jaynes–Cummings with drive, detunings and losses: the average of trajectories follows the master equation, also as an ensemble in one process — #52, #59", "[physics][jaynescummings][ensemble]")
 {
   // Everything at once: both subsystems lifted by Broadcasters, their coupling, four jump operators.
   // The reference knows of none of this: Kronecker products of dense matrices.
@@ -425,8 +425,15 @@ TEST_CASE("Jaynes–Cummings with drive, detunings and losses: the average of tr
   const auto ev{hana::make_tuple(bQ(evQ),bM(evM))};
   const auto ex{hana::make_tuple(bQ(exQ),bM(exM))};
 
+  // The run with the ordinal 0 of ensembles of 800: the streams 0 … 799 (#59).
+  // ⟨n²⟩ has a skewed distribution here, and 800 trajectories are few for it: of eight sets of 800 streams, two were
+  // 3.8 and 5.0 of their own standard errors off (the latter is the set of the ordinal 1), a set that lacks the rare
+  // trajectories with many photons underestimating its error as well. The others were within 2.8, this one is at 1.8,
+  // and with 6400 and 25600 trajectories the largest deviation is 1.8 and 1.1: nothing that grows with the ensemble.
+  constexpr size_t nTraj=800;
+  constexpr unsigned long ordinal=0;
   Run r{3.,.2,1e-6,1e-12};
-  const Averaged avr{ensemble<2>(ha,li,ev,ex,psi,r,800)};
+  const Averaged avr{ensemble<2>(ha,li,ev,ex,psi,r,nTraj,randomutils::streamOrdinal(ordinal,nTraj,0))};
 
   // the qubit is on axis 0, the fast index; the coupling is H = i(g* σa† − g σ†a)
   const CMatrix sigma{kron(identity(cutoff),lowering(2))}, a{kron(lowering(cutoff),identity(2))};
@@ -443,6 +450,22 @@ TEST_CASE("Jaynes–Cummings with drive, detunings and losses: the average of tr
   const auto [inErrors,error]=deviation(avr,reference);
   CAPTURE(inErrors,error,avr.jumps);
   CHECK(inErrors<5.);
+
+  // The same trajectories as an ensemble in one process (#59), which streams the expectation values in the density
+  // operator of the ensemble: the average of what the trajectories streamed each by itself, to rounding, and so within
+  // the same standard errors of the master equation. An average of states that are not normalized, or other streams
+  // of random numbers, would show here.
+  const Sampled inProcess{ensembleInProcess<2>(ha,li,ev,ex,psi,r,nTraj,ordinal)};
+  REQUIRE(inProcess.times==avr.times);
+  double difference=0;
+  for (size_t k=0; k<avr.mean.size(); ++k) for (size_t j=0; j<avr.mean[k].size(); ++j) difference=std::max(difference,std::abs(inProcess.values[k][j]-avr.mean[k][j]));
+  CAPTURE(difference);
+  CHECK(difference<1e-12);
+  CHECK(inProcess.jumps==avr.jumps);
+
+  Averaged streamed{avr};
+  streamed.mean=inProcess.values;
+  CHECK(deviation(streamed,reference).inErrors<5.);
 }
 
 

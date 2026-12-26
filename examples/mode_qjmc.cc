@@ -26,5 +26,5 @@ int main(int argc, const char* argv[])
   // the Hamiltonian comes with the exact propagator in whose picture it is (--picture)
   auto [cutoff, ha, li, ev, ex, descr] = mode::make(pm);
 
-  quantumtrajectory::run<qjmc::Algorithm::integrating, ODE_EngineBoost>( ha, li, ev, ex, descr, mode::init(pm), pt, trajectory::observerNoOp );
+  quantumtrajectory::run<qjmc::Algorithm::integrating, ODE_EngineBoost>( ha, li, ev, ex, descr, mode::init(pm), pt );
 }

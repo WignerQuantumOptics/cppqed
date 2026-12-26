@@ -119,10 +119,12 @@ auto make(HA&& ha, EV&& ev, EX&& ex, const json::object& descr, SV&& psi, const 
 
 
 /// Runs the Schrödinger equation from the state vector `psi`
-template <template<typename> class OE, typename HA, typename EV, typename EX, typename SV, typename AH>
-void run(HA&& ha, EV&& ev, EX&& ex, const json::object& descr, SV&& psi, trajectory::Pars<schrödinger::Pars>& p, AH&& observer)
+/** An observer, called with each temporal data point that is streamed, takes the place of autostop (trajectory::AutostopHandlerGeneric) */
+template <template<typename> class OE, typename HA, typename EV, typename EX, typename SV, typename... AH>
+requires ( sizeof...(AH)<=1 )
+void run(HA&& ha, EV&& ev, EX&& ex, const json::object& descr, SV&& psi, trajectory::Pars<schrödinger::Pars>& p, AH&&... observer)
 {
-  run(schrödinger::make<OE>(FWD(ha),FWD(ev),FWD(ex),descr,FWD(psi),p),p,FWD(observer));
+  run(schrödinger::make<OE>(FWD(ha),FWD(ev),FWD(ex),descr,FWD(psi),p),p,FWD(observer)...);
 }
 
 

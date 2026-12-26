@@ -8,7 +8,11 @@
 
 #include <cmath>
 #include <limits>
+#include <memory>
 #include <numeric>
+#include <ranges>
+#include <stdexcept>
+#include <vector>
 
 
 namespace quantumtrajectory {
@@ -23,21 +27,7 @@ enum class Algorithm { integrating } ;
 
 /// Aggregate of parameters of QuantumJumpMonteCarlo
 template<typename RandomEngine>
-struct ParsBase : public trajectory::ParsStochastic<RandomEngine> {
-  size_t
-    nBins, ///< governs how many bins should be used for the histogram of jumps created by qjmc::EnsembleLogger::stream (a zero value means a heuristic automatic determination)
-    nJumpsPerBin; ///< the average number of jumps per bin in the histogram of jumps for the case of heuristic bin-number determination
-
-  ParsBase(popl::OptionParser& op) : trajectory::ParsStochastic<RandomEngine>{op}
-  {
-    using ::parameters::_;
-    add(op,"QuantumJumpMonteCarlo",
-      _("nBins","number of bins used for a histogram of jumps",0,nBins),
-      _("nJumpsPerBin","average number of jumps per bin in the histogram of jumps for the case of heuristic bin-number determination",50,nJumpsPerBin)
-    );
-  }
-
-};
+using ParsBase = trajectory::ParsStochastic<RandomEngine>;
 
 
 template<Algorithm, typename> struct Pars;
@@ -50,7 +40,7 @@ struct Pars<Algorithm::integrating,RandomEngine> : public ParsBase<RandomEngine>
   Pars(popl::OptionParser& op) : ParsBase<RandomEngine>{op}
   {
     using ::parameters::_;
-    add(op,
+    add(op,"QuantumJumpMonteCarlo",
       _("normTol","QJMC: how close the squared norm has to come to its random threshold at a jump",1e-6/*0.001*/,normTol)
     );
   }
@@ -91,9 +81,6 @@ template<
   std::uniform_random_bit_generator RandomEngine >
 struct QuantumJumpMonteCarloBase
 {
-  using EnsembleAverageElement = const StateVector<RANK>&;
-  using EnsembleAverageResult = DensityOperator<RANK>;
-
   QuantumJumpMonteCarloBase(QuantumJumpMonteCarloBase&&) = default;
 
   QuantumJumpMonteCarloBase(auto&& ha, const Liouvillian<RANK>& li, auto&& ev, auto&& ex, const json::object& descr,
@@ -164,7 +151,8 @@ struct QuantumJumpMonteCarloBase
 
   double sampleRandom() {return distro_(re.engine);}
 
-  friend const StateVector<RANK>& averaged(const QuantumJumpMonteCarloBase& q) {return q.psi;}
+  /// Adds `weight` times |ψ⟩⟨ψ|/‖ψ‖² to the density operator of an ensemble: the norm of the state decays between its jumps (#59)
+  friend void addToAverage(const QuantumJumpMonteCarloBase& q, DensityOperator<RANK>& rho, double weight) {addTo(q.psi,rho,weight/normSqr(q.psi));}
 
 protected:
   mutable LogTree log_, intro_; // serialization can be solved via converting to/from string
@@ -344,8 +332,9 @@ private:
 namespace qjmc {
 
 /// `ex` is the exact propagator in whose picture `ha` is, as the `make` of a subsystem returns the two; exact_propagator_ns::noOp if there is none
+/** `stream` is the ordinal of the trajectory’s stream of random numbers */
 template <Algorithm a, template<typename> class OE, size_t RANK, typename HA, typename EV, typename EX, typename SV, typename RandomEngine>
-auto make(HA&& ha, const Liouvillian<RANK>& li, EV&& ev, EX&& ex, const json::object& descr, SV&& state, const Pars<a,RandomEngine>& p)
+auto make(HA&& ha, const Liouvillian<RANK>& li, EV&& ev, EX&& ex, const json::object& descr, SV&& state, const Pars<a,RandomEngine>& p, unsigned long stream)
 {
   using ODE=OE<StorageType>;
 
@@ -355,51 +344,109 @@ auto make(HA&& ha, const Liouvillian<RANK>& li, EV&& ev, EX&& ex, const json::ob
     FWD(ha),li,FWD(ev),FWD(ex),descr,
     FWD(state),
     ODE{iDt,p.epsRel,p.epsAbs},
-    randomutils::EngineWithParameters<RandomEngine>{p.seed,p.prngStream},
+    randomutils::EngineWithParameters<RandomEngine>{p.seed,stream},
     p.normTol };
 }
 
 
-// /// Here, it is very important that psi is taken by const reference, since it has to be copied by value into the individual `QuantumJumpMonteCarlo`s
-// template<Algorithm a,
-//          template<typename> class OE, /* auto retainedAxes,*/ size_t RANK,
-//          typename HA, typename EV,
-//          typename RandomEngine>
-// auto makeEnsemble(HA&& ha, const Liouvillian<RANK>& li, EV&& ev, const StateVector<RANK>& psi, Pars<a,RandomEngine>& p /*, EntanglementMeasuresSwitch ems*/)
-// {
-//   using HA_const_ref = std::add_lvalue_reference_t<std::add_const_t<HA>>;
-//   using EV_const_ref = std::add_lvalue_reference_t<std::add_const_t<EV>>;
-//   // quantum_system_dynamics is stored by value in TDP_DensityOperator, and the individual trajectories borrow it from there
-//   using Single=QuantumJumpMonteCarlo<a,RANK,HA_const_ref,EV_const_ref,OE<StorageType>,RandomEngine>;
-//
-//   trajectory::Ensemble<Single,TDP_DensityOperator<RANK,EV>> res{
-//     .trajs{},
-//     .tdpCalculator{FWD(ha),li,FWD(ev)/*,ems*/},
-//     // qjmc::EnsembleLogger{p.nBins,p.nJumpsPerBin},
-//     .ensembleAverageResult{DensityOperator<RANK>{getDimensions(psi),noInit}}
-//   };
-//
-//   for (size_t i=0; i<p.nTraj; ++i) {
-//     res.trajs.push_back(make<a,OE,RANK,HA_const_ref,EV_const_ref>(res.tdpCalculator.qsd,StateVector<RANK>{copy(psi)},p));
-//     randomutils::incrementForNextStream(p);
-//   }
-//
-//   return res;
-//
-// }
+/// A single trajectory: its stream of random numbers is that of the run, `--prngStream`
+template <Algorithm a, template<typename> class OE, size_t RANK, typename HA, typename EV, typename EX, typename SV, typename RandomEngine>
+auto make(HA&& ha, const Liouvillian<RANK>& li, EV&& ev, EX&& ex, const json::object& descr, SV&& state, const Pars<a,RandomEngine>& p)
+{
+  return make<a,OE>(FWD(ha),li,FWD(ev),FWD(ex),descr,FWD(state),p,randomutils::streamOrdinal(p.prngStream,1,0));
+}
+
+
+/// What the trajectories of an ensemble share: the system, which they evolve one after the other
+/**
+ * The terms of a Hamiltonian in the interaction picture and the exact propagators cache what they calculated for the
+ * last τ, and calculate again when the next trajectory comes with its own. One system therefore serves any number of
+ * trajectories that take their turns, as in an Ensemble. Trajectories running at once, in threads, would need a copy
+ * each (#59).
+ *
+ * A member is a reference where the ensemble was made from an lvalue, as with a single trajectory.
+ */
+template <typename HA, typename EV, typename EX>
+struct SharedSystem { HA ha; EV ev; EX ex; };
+
+
+/// What an ensemble of trajectories streams: the expectation values in the average of their states
+/**
+ * The density operator ρ = Σ|ψ⟩⟨ψ|/(N‖ψ‖²) is formed at each output, each state counting with its own norm, which decays
+ * between its jumps. That takes N·dim² operations and dim² of memory: an ensemble in one process is for a system whose
+ * density operator fits in memory, and for an output that is not too dense. Beyond that, the trajectories are run as
+ * jobs of their own, and what they stream is averaged afterwards.
+ *
+ * It owns the system that the trajectories share, on the heap: they refer to it, and the ensemble can still be moved.
+ */
+template <size_t RANK, typename HA, typename EV, typename EX>
+struct EnsembleAverage
+{
+  std::unique_ptr<const SharedSystem<HA,EV,EX>> system;
+  mutable DensityOperator<RANK> rho; ///< the average at the last output
+
+  auto operator()(double t, const auto& trajs) const
+  {
+    for (dcomp& v : rho.dataStorage()) v=0.;
+    for (const auto& traj : trajs) addToAverage(traj,rho,1./std::size(trajs));
+    return calculateExpectationValues<RANK>(system->ev,t,LDO<DensityOperator,RANK>(rho));
+  }
+
+};
+
+
+/// An ensemble of `p.nTraj` trajectories from the same initial state, which is copied into each
+/**
+ * Trajectory i has the stream randomutils::streamOrdinal(p.prngStream,p.nTraj,i) of random numbers: runs with
+ * different `--prngStream` and the same `--nTraj` share none.
+ */
+template <Algorithm a, template<typename> class OE, size_t RANK, typename HA, typename EV, typename EX, typename RandomEngine>
+auto makeEnsemble(HA&& ha, const Liouvillian<RANK>& li, EV&& ev, EX&& ex, const json::object& descr, const StateVector<RANK>& psi, const Pars<a,RandomEngine>& p)
+{
+  if (!p.nTraj) throw std::invalid_argument("An ensemble needs at least one trajectory");
+
+  using HAR=const std::remove_reference_t<HA>&; using EVR=const std::remove_reference_t<EV>&; using EXR=const std::remove_reference_t<EX>&;
+  using Single=QuantumJumpMonteCarlo<a,RANK,HAR,EVR,EXR,OE<StorageType>,RandomEngine>;
+
+  auto system{std::make_unique<const SharedSystem<HA,EV,EX>>(FWD(ha),FWD(ev),FWD(ex))};
+
+  std::vector<Single> trajs; trajs.reserve(p.nTraj);
+  for (size_t i=0; i<p.nTraj; ++i)
+    trajs.push_back(make<a,OE,RANK,HAR,EVR,EXR>(system->ha,li,system->ev,system->ex,descr,
+                                                StateVector<RANK>{copy(psi)},p,randomutils::streamOrdinal(p.prngStream,p.nTraj,i)));
+
+  return trajectory::Ensemble<Single,EnsembleAverage<RANK,HA,EV,EX>>{
+    std::move(trajs), {std::move(system),DensityOperator<RANK>{getDimensions(psi),zeroInit}} };
+}
 
 
 } // qjmc
 
 
-template <qjmc::Algorithm a, template<typename> class OE, typename RandomEngine, size_t RANK, typename HA, typename EV, typename EX, typename SV, typename AH>
-void run(HA&& ha, const Liouvillian<RANK>& li, EV&& ev, EX&& ex, const json::object& descr, SV&& state, trajectory::Pars<qjmc::Pars<a,RandomEngine>>& p, AH && observer = trajectory::observerNoOp)
+/// An initial condition that is an array on its own is that of every trajectory of an ensemble, normalized as for a single one (#38)
+template <qjmc::Algorithm a, size_t RANK, typename HA, typename EV, typename EX, typename OE, typename RandomEngine>
+iarchive& readEnsembleFromArrayOnlyArchive(std::vector<QuantumJumpMonteCarlo<a,RANK,HA,EV,EX,OE,RandomEngine>>& trajs, iarchive& iar)
+{
+  readFromArrayOnlyArchive(trajs.front(),iar);
+  for (auto& t : trajs | std::views::drop(1)) t.psi=StateVector<RANK>{copy(trajs.front().psi)};
+  return iar;
+}
+
+
+/// Runs a trajectory, or, with `--nTraj`, an ensemble of them in this process
+/**
+ * Without an observer the run stops by itself when what it streams doesn’t change any more, if `--autoStopRepetition`
+ * asks for that (trajectory::AutostopHandlerGeneric). An observer, called with each temporal data point that is
+ * streamed, takes the place of this.
+ */
+template <qjmc::Algorithm a, template<typename> class OE, typename RandomEngine, size_t RANK, typename HA, typename EV, typename EX, typename SV, typename... AH>
+requires ( sizeof...(AH)<=1 )
+void run(HA&& ha, const Liouvillian<RANK>& li, EV&& ev, EX&& ex, const json::object& descr, SV&& state, trajectory::Pars<qjmc::Pars<a,RandomEngine>>& p, AH&&... observer)
 {
   if (!p.nTraj) // single trajectory
-    run(qjmc::make<a,OE>(FWD(ha),li,FWD(ev),FWD(ex),descr,FWD(state),p),p,FWD(observer));
+    run(qjmc::make<a,OE>(FWD(ha),li,FWD(ev),FWD(ex),descr,FWD(state),p),p,FWD(observer)...);
   else
-    throw std::runtime_error("makeEnsemble out for the moment!");
-//    run(qjmc::makeEnsemble<a,OE>(FWD(ha),li,FWD(ev),state,p),p,FWD(observer));
+    run(qjmc::makeEnsemble<a,OE>(FWD(ha),li,FWD(ev),FWD(ex),descr,state,p),p,FWD(observer)...);
 }
 
 
@@ -411,150 +458,3 @@ struct cppqedutils::trajectory::MakeSerializationMetadata<quantumtrajectory::Qua
 {
   static auto _() {return SerializationMetadata{"CArray","QuantumJumpMonteCarlo",RANK};}
 };
-
-
-
-template<quantumtrajectory::qjmc::Algorithm a, size_t RANK, typename HA, typename EV, typename EX, typename ODE_Engine, typename RandomEngine>
-struct cppqedutils::trajectory::AverageTrajectories<quantumtrajectory::QuantumJumpMonteCarlo<a,RANK,HA,EV,EX,ODE_Engine,RandomEngine>>
-{
-  static const auto& _(quantumdata::DensityOperator<RANK>& rho, const auto& trajs)
-  {
-    std::ranges::for_each(trajs | std::views::drop(1) ,
-                          [&rhoInner=(rho=dyad(trajs[0].psi,trajs[0].psi))] (const auto& traj) {addTo(traj.psi,rhoInner);});
-    for (dcomp& v : rho.dataStorage()) v/=dcomp(size(trajs));
-    return rho;
-  }
-
-};
-
-
-/*
- * This could be implemented in several different ways, depending on how many arrays the archive contains
- * - Single array archive: initialize all trajectories from the same array
- * - As many arrays in archive as trajectories: initialize all trajectories from its own corresponding array
- * **Most general solution**: create a DensityOperator from the available arrays (independently of their number)
- * and sample the density operator to initialize as many trajectories as needed.
- */
-template<quantumtrajectory::qjmc::Algorithm a, size_t RANK, typename HA, typename EV, typename EX, typename ODE_Engine, typename RandomEngine>
-struct cppqedutils::trajectory::InitializeEnsembleFromArrayOnlyArchive<quantumtrajectory::QuantumJumpMonteCarlo<a,RANK,HA,EV,EX,ODE_Engine,RandomEngine>>
-{
-  static auto& _(const std::vector<quantumtrajectory::QuantumJumpMonteCarlo<a,RANK,HA,EV,EX,ODE_Engine,RandomEngine>>&, iarchive& iar)
-  {
-    throw std::runtime_error("InitializeEnsembleFromArrayOnlyArchive not implemented for QuantumJumpMonteCarlo");
-    return iar;
-  }
-};
-
-
-
-
-// template<size_t RANK, typename ODE_Engine, typename RandomEngine>
-// std::ostream& quantumtrajectory::QuantumJumpMonteCarlo<RANK,ODE_Engine,RandomEngine>::streamParameters(std::ostream& os) const
-// {
-//   using namespace std;
-//
-//   streamCharacteristics(sys_,sys_->streamParameters(
-//     re_.stream(ode_.streamParameters(os))<<"\nMCWF Trajectory Parameters: dpLimit="<<dpLimit_<<" (overshoot tolerance factor)="<<overshootTolerance_<<endl<<endl) )<<endl;
-//
-//   if (const auto li=castLi(sys_)) {
-//     os<<"Decay channels:\n";
-//     {
-//       size_t i=0;
-//       li->streamKey(os,i);
-//     }
-//     os<<"Alternative Lindblads: ";
-//     {
-//       const auto rates(li->rates(0,psi_));
-//       int n=0;
-//       for (int i=0; i<rates.size(); ++i) if (rates(i)<0) {os<<i<<' '; ++n;}
-//       if (!n) os<<"none";
-//     }
-//     os<<endl;
-//   }
-//
-//   return os;
-//
-// }
-
-
-namespace quantumtrajectory::qjmc {
-
-
-struct EnsembleLogger
-{
-  typedef std::list<LogTree> LoggerList;
-
-  /// Called by Ensemble<QuantumJumpMonteCarlo>::logOnEnd, it calculates a temporal histogram of total jumps
-  /** \todo The different kinds of jumps should be collected into different histograms */
-  static std::ostream& stream(std::ostream&, const LoggerList&, size_t nBins, size_t nJumpsPerBin);
-
-  template <typename SingleTrajectory>
-  auto& operator()(const std::vector<SingleTrajectory>& trajs, std::ostream& os) const
-  {
-    LoggerList loggerList;
-    for (auto& traj : trajs) loggerList.push_back(traj.getLogger());
-
-    return stream(os,loggerList,nBins_,nJumpsPerBin_);
-  }
-
-  const size_t nBins_, nJumpsPerBin_;
-
-};
-
-
-} // quantumtrajectory::qjmc
-
-
-/*
-
-#include <boost/accumulators/accumulators.hpp>
-#include <boost/accumulators/statistics/density.hpp>
-#include <boost/accumulators/statistics/stats.hpp>
-
-ostream& quantumtrajectory::qjmc::EnsembleLogger::stream(ostream& os, const LoggerList& loggerList, size_t nBins, size_t nJumpsPerBin)
-{
-  using namespace boost;
-
-#define AVERAGE_function(f) accumulate(loggerList.begin(),loggerList.end(), 0., [] (double init, const Logger& l) {return init + l.f;})/loggerList.size()
-#define MAX_function(f) ranges::max_element(loggerList, [] (const Logger& a, const Logger& b) {return a.f<b.f;})->f
-
-  os<<"\nAverage number of total steps: "<<AVERAGE_function(nMCWF_steps_)<<endl
-    <<"\nOn average, dpLimit overshot: "<<AVERAGE_function(nOvershot_)<<" times, maximal overshoot: "<<MAX_function(dpMaxOvershoot_)
-    <<"\nOn average, dpTolerance overshot: "<<AVERAGE_function(nToleranceOvershot_)<<" times, maximal overshoot: "<<MAX_function(dpToleranceMaxOvershoot_)<<endl
-    <<"\nMaximal deviation of norm from 1: "<<MAX_function(normMaxDeviation_)<<endl;
-// NEEDS_WORK: this was before factoring out logging to Evolved/Adaptive, so it could be restored on some more fundamental level:  if (loggerList.front().isHamiltonian_)
-//    os<<"\nAverage number of failed ODE steps: "<<AVERAGE_function(nFailedSteps_)<<"\nAverage number of Hamiltonian calls:"<<AVERAGE_function(nHamiltonianCalls_)<<endl;
-
-#undef  MAX_function
-#undef  AVERAGE_function
-
-  using namespace accumulators;
-
-  size_t nTotalJumps=accumulate(loggerList.begin(), loggerList.end(), 0, [] (double init, const Logger& l) {return init + l.traj_.size();});
-
-  // Heuristic: if nBins is not given (0), then the number of bins is determined such that the bins contain nJumpsPerBin samples on average
-  if (!nBins && nTotalJumps<2*nJumpsPerBin) {
-    os<<"\nToo few jumps for a histogram\n";
-  }
-  else {
-    size_t actualNumberOfBins=nBins ? nBins : nTotalJumps/nJumpsPerBin;
-    accumulator_set<double, features<tag::density> > acc( tag::density::num_bins = actualNumberOfBins , tag::density::cache_size = nTotalJumps );
-
-    // fill accumulator
-    for (auto i : loggerList) for (auto j : i.traj_) acc(j.first);
-
-    const iterator_range<std::vector<std::pair<double, double> >::iterator> histogram=density(acc);
-
-    os<<"\nHistogram of jumps. Number of bins="<<actualNumberOfBins+2<<endl;
-    for (auto i : histogram)
-      os<<i.first<<"\t"<<i.second<<endl;
-  }
-
-  os<<"\nAverage number of total jumps: "<<nTotalJumps/double(loggerList.size())<<endl;
-
-  return os;
-}
-
-*/
-
-

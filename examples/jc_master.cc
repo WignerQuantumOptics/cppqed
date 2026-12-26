@@ -77,6 +77,6 @@ int main(int argc, const char* argv[])
 
   // ─── Run ──────────────────────────────────────────────────────────────
 
-  quantumtrajectory::run<ODE_EngineBoost>( ha, li, ev, ex, descr, DensityOperator<2>{psi}, pt, trajectory::observerNoOp );
+  quantumtrajectory::run<ODE_EngineBoost>( ha, li, ev, ex, descr, DensityOperator<2>{psi}, pt );
 
 }

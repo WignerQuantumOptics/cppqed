@@ -69,6 +69,6 @@ int main(int argc, const char* argv[])
 
   // ─── Run ──────────────────────────────────────────────────────────────
 
-  quantumtrajectory::run<qjmc::Algorithm::integrating, ODE_EngineBoost>( ha, li, ev, ex, descr, std::move(psi), pt, trajectory::observerNoOp );
+  quantumtrajectory::run<qjmc::Algorithm::integrating, ODE_EngineBoost>( ha, li, ev, ex, descr, std::move(psi), pt );
 
 }

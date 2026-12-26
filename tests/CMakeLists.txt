@@ -16,7 +16,7 @@ target_compile_definitions(cppqedTestsHeadersCopy PRIVATE ODR_COPY="2")
 target_link_libraries(cppqedTestsHeadersCopy PRIVATE CPPQED::CPPQEDelements Catch2::Catch2)
 
 add_executable(cppqedTests unit/testOperators.cc unit/testSlicing.cc unit/testComposite.cc unit/testDissipation.cc unit/testODE.cc unit/testPars.cc unit/testTrajectory.cc
-                           unit/testRandom.cc unit/testCompileTime.cc unit/testInteractionPicture.cc unit/testSubnormals.cc unit/testMultiLevel.cc unit/testParticle.cc
+                           unit/testRandom.cc unit/testCompileTime.cc unit/testInteractionPicture.cc unit/testSubnormals.cc unit/testMultiLevel.cc unit/testParticle.cc unit/testEnsemble.cc
                            physics/testPhysics.cc physics/testComposites.cc physics/testMaster.cc physics/testLambdaAtom.cc physics/testParticleMotion.cc physics/testParticleCavity.cc
                            unit/testHeaders.cc
                            $<TARGET_OBJECTS:cppqedTestsHeadersCopy>)
@@ -53,6 +53,16 @@ if(Python3_Interpreter_FOUND)
   # The master equation continues from its state file as a trajectory does, bit for bit (#26)
   add_test(NAME jc_master_continuation
            COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/regression/continuation.py $<TARGET_FILE:jc_master> --cutoffm 8)
+  # An ensemble of trajectories in one process is the average of its trajectories run one by one, as a job array would
+  # run them, with the streams of random numbers that go with --prngStream and --nTraj (#59)
+  add_test(NAME jc_qjmc_ensemble
+           COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/regression/ensemble.py $<TARGET_FILE:jc_qjmc>)
+  # … and continues from its state file, which has every trajectory, bit for bit
+  add_test(NAME jc_qjmc_ensemble_continuation
+           COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/regression/continuation.py $<TARGET_FILE:jc_qjmc> --nTraj 4)
+  # A run stops by itself when what it streams doesn't change any more, if asked to (#60)
+  add_test(NAME jc_master_autostop
+           COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/regression/autostop.py $<TARGET_FILE:jc_master>)
   # The picture must not show in the results: the executables in the interaction picture, its unitary part, the
   # Schrödinger picture, and mixed (#57, #98, #30)
   add_test(NAME jc_qjmc_pictures
