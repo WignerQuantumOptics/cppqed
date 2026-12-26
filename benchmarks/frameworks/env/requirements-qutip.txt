@@ -1,0 +1,6 @@
+# QuTiP for the framework benchmarks (#80): session.sh installs this into env/qutip.
+# numpy and scipy are left to the resolver, below their next major versions, which QuTiP 5.4.0 was not released
+# against; what it chose is recorded in the results of a session (qutip.freeze).
+qutip==5.4.0
+numpy<3
+scipy<2

@@ -1,0 +1,678 @@
+#!/usr/bin/env python3
+# Copyright András Vukics 2026. Distributed under the Boost Software License, Version 1.0. (See accompanying file LICENSE.txt)
+"""C++QED against other frameworks, at equal accuracy (#80): the driver of a session.
+
+usage: run.py OUT --build BUILD_DIR [--drivers FILE.json] [--suite full|smoke] [--frameworks LIST] [--systems LIST]
+              [--core C] [--rounds N] [--label TEXT] [--commit SHA] [--time-limit SECONDS]
+       run.py OUT --collect
+       run.py --models-only --build BUILD_DIR [--suite full|smoke]
+
+  OUT           the directory of the session. A unit of work that has its result there is not done again, so a session
+                that was stopped goes on where it was when run.py is started again with the same arguments
+  BUILD_DIR     a build of C++QED with -DCPPQED_FRAMEWORK_BENCHMARKS=ON
+  --drivers     how each of the other frameworks is started: {"qutip": [command, …], …}; the job and the result file are
+                appended to the command (drivers/protocol.py). A framework that is not there is left out. Without the
+                option, only C++QED and the reference driver run
+  --suite       smoke: every system at its smallest sizes with every kind of problem, to see that everything works
+  --frameworks  of those that can run: cppqed, pyref (the reference driver in plain Python, small sizes only), and
+                those of --drivers; --systems: of cases.suite
+  --core        the core that every measured process is pinned to
+  --rounds      processes per timing, whose median is taken (default 3)
+  --time-limit  seconds that a single solution may take (default 3600); see below
+  --collect     only put the results of the units together into OUT/results.json
+  --models-only no session: every system of the suite, at the sizes where operators are compared, against the model that
+                the other frameworks are given, with the reference driver. Seconds; the exit code is 1 if a model
+                differs. This is the test to run after a change to an element or to an executable of the benchmark
+
+Only the standard library is used, so this runs wherever Python 3 does.
+
+What is measured, for each system of cases.suite at each of its sizes:
+
+1. Models. The C++QED executable writes its operators out, and every framework's driver compares the operators it
+   built from the model with them (sizes up to CHECK_DIMENSION). A framework whose model differs is not timed.
+
+2. The master equation, on the sizes of the density operator. For each framework and each of its configurations:
+   - a ladder of tolerances of its ODE integrator, and for every run of it the error against the reference: a closed
+     formula where there is one, otherwise C++QED in the Schrödinger picture at the tightest tolerance. The error is
+     the largest deviation of an observable at an instant of output, relative to the largest size that the
+     observable takes if that is above 1;
+   - for each accuracy of ACCURACIES, the loosest tolerance of the ladder whose run is within it, timed with
+     --rounds processes.
+
+3. Quantum-jump trajectories, on the sizes of the state vector. A trajectory has no reference to be accurate against
+   (a small difference decides which jump comes next), so the tolerance of each framework is calibrated on what a
+   trajectory integrates between two jumps: the Schrödinger equation with the non-Hermitian Hamiltonian ("nojump"),
+   from a state that a trajectory reached, over a time in which the norm decays about as far as it does between
+   jumps. The ladder and the choice of the tolerance are as for the master equation. Then TRAJECTORIES of them are
+   run with that tolerance, and the same accuracy for the instant of a jump where the framework has a parameter
+   for it; the time is that of a trajectory on average.
+   - The averages of the trajectories are compared with the master equation where that was solved, and with the
+     averages of C++QED's trajectories elsewhere, in units of the standard error.
+   - A driven mode stays in a coherent state whatever the jumps, so there a single trajectory has a closed formula
+     as its reference, and gets a ladder of its own: this is the one case where the calibration can be checked.
+
+A solution that takes longer than --time-limit ends its ladder: the tighter tolerances are left out, and so are the
+larger sizes of that framework and configuration for that kind of problem.
+"""
+import json
+import math
+import os
+import platform
+import statistics
+import subprocess
+import sys
+import time
+
+import cases
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+ACCURACIES = [1e-4, 1e-7]                # of the master equation and of the evolution between jumps
+TRAJECTORY_ACCURACIES = [1e-4, 1e-6]     # at which trajectories are run
+LADDER = [10 ** (-k / 2) for k in range(4, 25)]  # relative tolerances 1e-2 … 1e-12, two for each decade
+INTERVALS = 10                           # the observables are compared at this many instants after the start
+CHECK_DIMENSION = 1500                   # up to this dimension the operators are compared as matrices
+PYREF_DIMENSION = {'master': 24, 'nojump': 200, 'trajectories': 80}  # what plain Python can do in reasonable time
+TRAJECTORIES = 64                        # of a framework at a size, if the time limit allows
+FEWEST_TRAJECTORIES = 8
+VALIDATION_ERRORS = 5.                   # standard errors that an average of trajectories may be off by
+REFERENCE_TOLERANCE = (1e-13, 1e-19)
+
+# relative to the relative tolerance, the absolute one is where each framework has it by default
+ATOL_RATIO = {'cppqed': 1e-6, 'qutip': 1e-2, 'quantumoptics': 1e-2, 'qiskit-dynamics': 1e-2, 'pyref': 1e-2}
+
+# The configurations of each framework. C++QED's are pictures; those of the others go to their drivers as they are
+# (each driver describes its own at its head). A configuration may be restricted: to kinds of problems, to composite
+# systems (min_subsystems), to a dimension (max_dimension).
+CONFIGURATIONS = {
+    'cppqed': [{'name': 'default', 'picture': {'master': 'UIP', 'nojump': 'IP', 'trajectories': 'IP'}},
+               {'name': 'Sch', 'picture': {'master': 'Sch', 'nojump': 'Sch', 'trajectories': 'Sch'}}],
+    'pyref': [{'name': 'dopri5'}],
+    # adams is the default integrator of the master and the Schrödinger equation, vern7 that of trajectories
+    'qutip': [{'name': 'adams', 'method': 'adams', 'format': 'csr', 'problems': ['master']},
+              {'name': 'vern7', 'method': 'vern7', 'format': 'csr'},
+              {'name': 'tsit5', 'method': 'tsit5', 'format': 'csr'},
+              {'name': 'vern7-dia', 'method': 'vern7', 'format': 'dia'},
+              {'name': 'vern7-matrix', 'method': 'vern7', 'format': 'csr', 'matrix_form': True, 'problems': ['master']}],
+    'quantumoptics': [{'name': 'sparse', 'operators': 'sparse'},
+                      {'name': 'lazy', 'operators': 'lazy', 'min_subsystems': 2}],
+    # no trajectories; and the Solver takes its operators as dense arrays, which bounds the dimension
+    'qiskit-dynamics': [{'name': 'numpy', 'method': 'DOP853', 'problems': ['master', 'nojump'], 'max_dimension': 4096},
+                        {'name': 'numpy-frame', 'method': 'DOP853', 'frame': True, 'problems': ['master', 'nojump'], 'max_dimension': 4096},
+                        {'name': 'jax', 'array_library': 'jax', 'method': 'jax_odeint', 'jit': True, 'problems': ['master', 'nojump'], 'max_dimension': 4096},
+                        {'name': 'jax-sparse-frame', 'array_library': 'jax_sparse', 'method': 'jax_odeint', 'jit': True, 'frame': True,
+                         'problems': ['master', 'nojump'], 'max_dimension': 4096},
+                        {'name': 'scipy-sparse', 'array_library': 'scipy_sparse', 'method': 'DOP853', 'problems': ['master', 'nojump'], 'max_dimension': 4096}],
+}
+
+
+def log(*words):
+    print(time.strftime('%F %T'), *words, flush=True)
+
+
+def read_json(path):
+    with open(path) as f:
+        return json.load(f)
+
+
+def write_json(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + '.part', 'w') as f:
+        json.dump(data, f)
+    os.replace(path + '.part', path)
+
+
+# ── errors ────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+def normalized(values):
+    """The values of a state that is not normalized: the norm, and the others divided by it."""
+    return [[row[0]] + [v / row[0] for v in row[1:]] for row in values]
+
+
+def error_of(values, reference, relative_first=False):
+    """The largest deviation from the reference after the first instant, each observable on the scale of its largest size if that is above 1.
+
+    relative_first: the first column is a norm that decays, and is compared relative to itself.
+    """
+    if len(values) != len(reference) or any(len(a) != len(b) for a, b in zip(values, reference)):
+        return float('inf')
+    scales = [max(1., *(abs(row[j]) for row in reference)) for j in range(len(reference[0]))]
+    res = 0.
+    for row, ref in zip(values[1:], reference[1:]):
+        for j, (a, b) in enumerate(zip(row, ref)):
+            res = max(res, abs(a - b) / (abs(b) if relative_first and j == 0 else scales[j]))
+    return res if math.isfinite(res) else float('inf')
+
+
+# ── the session ───────────────────────────────────────────────────────────────────────────────────────────────────────
+
+class Session:
+    def __init__(self, out, build, drivers, core, rounds, time_limit, smoke):
+        self.out, self.build, self.core, self.rounds, self.time_limit, self.smoke = out, build, core, rounds, time_limit, smoke
+        self.drivers = {'pyref': [sys.executable, os.path.join(HERE, 'drivers', 'pyref.py')], **drivers}
+        self.runner = ['taskset', '-c', str(core)] if core is not None else []
+        # one thread everywhere: the comparison is of single cores
+        self.environment = dict(os.environ, OMP_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1', MKL_NUM_THREADS='1', NUMEXPR_NUM_THREADS='1',
+                                VECLIB_MAXIMUM_THREADS='1', JULIA_NUM_THREADS='1', JAX_PLATFORMS='cpu',
+                                XLA_FLAGS='--xla_cpu_multi_thread_eigen=false intra_op_parallelism_threads=1')
+        self.over = {}  # (framework, configuration, problem, system) -> the size from which on it is left out, and why
+
+    def path(self, case, *names):
+        return os.path.join(self.out, 'units', case.system, str(case.size), *names)
+
+    def work(self, case, name):
+        path = os.path.join(self.out, 'work', case.system, str(case.size), name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        return path
+
+    def unit(self, case, name, make):
+        """The result of a unit of work: read if it is there, made and written otherwise."""
+        path = self.path(case, name + '.json')
+        if os.path.exists(path):
+            return read_json(path)
+        log(' ', case.name, name)
+        start = time.time()
+        result = make()
+        result['wall_seconds'] = time.time() - start
+        write_json(path, result)
+        return result
+
+    # ── C++QED ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+    def executable(self, case):
+        return os.path.join(self.build, 'benchmarks', 'frameworks', 'cppqed', case.executable)
+
+    def cppqed(self, case, evol, picture, T, intervals, rtol, atol, extra=(), timeout=None):
+        """A run of the executable: the values at the instants of output, its own time of the evolution, and its logs."""
+        command = [*self.runner, self.executable(case), *case.args, *case.picture_args(picture), '--evol', evol,
+                   '--Dt', repr(T / intervals), '--NDt', str(intervals), '--precision', '17',
+                   '--epsRel', repr(rtol), '--epsAbs', repr(atol), *map(str, extra)]
+        try:
+            done = subprocess.run(command, capture_output=True, text=True, env=self.environment, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            return {'error': f'no result after {timeout:.0f} s', 'over_limit': True}
+        if done.returncode:
+            return {'error': done.stderr.strip()[-1000:] or f'exit code {done.returncode}'}
+        values, outro, seconds = [], None, None
+        for line in done.stdout.splitlines():
+            if line.startswith('# OUTRO: '):
+                outro = json.loads(line[len('# OUTRO: '):])
+            elif line.startswith('# BENCHMARK: '):
+                seconds = json.loads(line[len('# BENCHMARK: '):])['seconds']
+            elif line.strip() and not line.startswith('#'):
+                row = []
+                for token in line.split()[2:]:  # after the time and the size of the last step
+                    row += [float(x) for x in token.strip('()').split(',')]
+                values.append(row)
+        if outro is None or seconds is None or len(values) != intervals + 1:
+            return {'error': f'the output is not that of a whole run ({len(values)} lines of data)'}
+        ode = outro['ODE_Engine']
+        stats = {'steps': ode['nSteps'], 'failed_steps': ode['nFailedSteps'], 'evaluations': ode['nDerivsCalls']}
+        if 'QJMC' in outro:
+            stats['jumps'] = len(outro['QJMC']['Jump trajectory'])
+            stats['norm_overshoots'] = outro['QJMC']['maxIterOvershot']['times']
+        if 'Master' in outro:
+            stats['max_trace_deviation'] = outro['Master']['maxTraceDeviation']
+        return {'seconds': seconds, 'values': values, 'stats': stats}
+
+    def cppqed_runs(self, case, evol, picture, T, runs, extra=()):
+        """What a driver does with a job, for C++QED: a process for each run and repeat."""
+        result = {'framework': 'cppqed', 'problem': evol, 'runs': [], 'finished': True}
+        over = None
+        for run in runs:
+            entry = {'rtol': run['rtol'], 'atol': run['atol']}
+            if over is not None:
+                result['runs'].append({**entry, 'skipped': f'a run before this took {over:.0f} s, over the limit of {self.time_limit:.0f} s'})
+                continue
+            seconds, last = [], None
+            for _ in range(run.get('repeats', 1)):
+                last = self.cppqed(case, evol, picture, T, INTERVALS, run['rtol'], run['atol'], extra, timeout=4 * self.time_limit)
+                if 'error' in last:
+                    break
+                seconds.append(last['seconds'])
+                if last['seconds'] > self.time_limit:
+                    over = last['seconds']
+                    break
+            if 'error' in last:
+                result['runs'].append({**entry, 'error': last['error']})
+                if last.get('over_limit'):
+                    over = 4 * self.time_limit
+            else:
+                result['runs'].append({**entry, 'seconds': seconds, 'values': last['values'], 'stats': last['stats']})
+        return result
+
+    def cppqed_trajectories(self, case, picture, T, run):
+        """Trajectories with the stream ordinals of the seeds, a process each: their mean, as a driver returns it."""
+        rows, jumps, seconds = [], [], []
+        for seed in run['seeds']:
+            one = self.cppqed(case, 'qjmc', picture, T, INTERVALS, run['rtol'], run['atol'],
+                              ['--prngStream', seed, '--normTol', repr(run['norm_tol'])], timeout=4 * self.time_limit)
+            if 'error' in one:
+                return {'rtol': run['rtol'], 'atol': run['atol'], 'error': one['error']}
+            rows.append(one['values'])
+            jumps.append(one['stats']['jumps'])
+            seconds.append(one['seconds'])
+        n = len(rows)
+        mean = [[statistics.fmean(r[k][j] for r in rows) for j in range(len(rows[0][k]))] for k in range(len(rows[0]))]
+        sem = [[statistics.stdev(r[k][j] for r in rows) / math.sqrt(n) if n > 1 else 0. for j in range(len(rows[0][k]))] for k in range(len(rows[0]))]
+        return {'rtol': run['rtol'], 'atol': run['atol'], 'norm_tol': run['norm_tol'], 'seconds': [sum(seconds)], 'seconds_each': seconds,
+                'values': mean, 'sem': sem, 'trajectories': n, 'jumps': statistics.fmean(jumps),
+                'jumps_sem': statistics.stdev(jumps) / math.sqrt(n) if n > 1 else 0.}
+
+    # ── the other frameworks ──────────────────────────────────────────────────────────────────────────────────────────
+
+    def driver(self, case, framework, configuration, problem, T, runs, tag, psi0=None, operators=None, intervals=INTERVALS):
+        """A job for a driver, and its result. A driver that fails or is stopped leaves the runs it had done."""
+        job = {'model': self.model(case), 'operators': operators, 'problem': problem, 'psi0': psi0,
+               'times': [k * (T / intervals) for k in range(intervals + 1)], 'config': configuration, 'runs': runs,
+               'time_limit': self.time_limit, 'warmup': True}
+        stem = self.work(case, f'{framework}.{configuration["name"]}.{tag}')
+        write_json(stem + '.job.json', job)
+        if os.path.exists(stem + '.result.json'):
+            os.remove(stem + '.result.json')
+        # A driver writes its result again after every run. One that has written nothing for four times the limit of a
+        # solution (and the time of starting up) is at a solution that doesn't end, and is stopped
+        patience = 600 + 4 * self.time_limit
+        started = time.time()
+        with open(stem + '.log', 'w') as output:
+            process = subprocess.Popen([*self.runner, *self.drivers[framework], stem + '.job.json', stem + '.result.json'],
+                                       stdout=output, stderr=subprocess.STDOUT, env=self.environment)
+            while True:
+                try:
+                    code = process.wait(timeout=5)
+                    failure = f'exit code {code}' if code else None
+                    break
+                except subprocess.TimeoutExpired:
+                    last = os.path.getmtime(stem + '.result.json') if os.path.exists(stem + '.result.json') else started
+                    if time.time() - max(last, started) > patience:
+                        process.kill()
+                        process.wait()
+                        failure = f'stopped: no solution within {patience:.0f} s'
+                        break
+        result = read_json(stem + '.result.json') if os.path.exists(stem + '.result.json') else {'framework': framework, 'runs': []}
+        if failure or not result.get('finished'):
+            with open(stem + '.log') as f:
+                result['failure'] = f'{failure or "the driver did not finish"}: … {f.read()[-1500:]}'
+        return result
+
+    def model(self, case):
+        path = self.work(case, 'model.json')
+        if not os.path.exists(path):
+            write_json(path, case.model.json())
+        return path
+
+    def configurations(self, framework, problem, case):
+        """Those of the framework that solve this kind of problem at this size."""
+        res = []
+        for configuration in CONFIGURATIONS[framework]:
+            if problem not in configuration.get('problems', ['master', 'nojump', 'trajectories']):
+                continue
+            if framework == 'pyref' and case.model.dimension > PYREF_DIMENSION[problem]:
+                continue
+            if len(case.model.dims) < configuration.get('min_subsystems', 1) or case.model.dimension > configuration.get('max_dimension', math.inf):
+                continue
+            res.append(configuration)
+        return res
+
+    def left_out(self, framework, configuration, problem, case):
+        """Why a framework is not run at this size, if a smaller one took too long."""
+        return self.over.get((framework, configuration['name'], problem, case.system))
+
+    def leave_out_from(self, framework, configuration, problem, case, why):
+        self.over.setdefault((framework, configuration['name'], problem, case.system), f'left out from the size {case.size} on: {why}')
+
+
+def ladder_runs(framework, repeats=1, ladder=LADDER):
+    return [{'rtol': rtol, 'atol': rtol * ATOL_RATIO[framework], 'repeats': repeats} for rtol in ladder]
+
+
+def with_errors(result, reference, relative_first=False):
+    """The error of every run of a result against the reference; for a state that is not normalized, of the normalized values."""
+    for run in result.get('runs', []):
+        if 'values' in run:
+            run['error'] = error_of(normalized(run['values']) if relative_first else run['values'], reference, relative_first)
+    return result
+
+
+def chosen(result, accuracy):
+    """The loosest tolerance whose run is within the accuracy, with every tighter one that ran within it too: (index, run)."""
+    runs = result.get('runs', [])
+    for k, run in enumerate(runs):
+        tighter = [r for r in runs[k:] if 'error' in r and 'values' in r]
+        if 'values' in run and run['error'] <= accuracy and all(r['error'] <= accuracy for r in tighter):
+            return k, run
+    return None, None
+
+
+# ── the stages of a case ──────────────────────────────────────────────────────────────────────────────────────────────
+
+def check_models(s, case, frameworks):
+    """The operators of every framework against those that the executable writes out."""
+    if case.model.dimension > CHECK_DIMENSION:
+        return
+    operators = s.work(case, 'operators.txt')
+    if not os.path.exists(operators):
+        done = subprocess.run([s.executable(case), *case.args, *case.picture_args('Sch'), '--dumpOperators', operators], capture_output=True, text=True)
+        if done.returncode:
+            raise RuntimeError(f'{case.executable} cannot write its operators: {done.stderr.strip()[-500:]}')
+    for framework in frameworks:
+        if framework == 'cppqed' or (framework == 'pyref' and case.model.dimension > max(PYREF_DIMENSION.values())):
+            continue
+        for configuration in CONFIGURATIONS[framework]:
+            if len(case.model.dims) < configuration.get('min_subsystems', 1) or case.model.dimension > configuration.get('max_dimension', math.inf):
+                continue
+            result = s.unit(case, f'{framework}.{configuration["name"]}.check',
+                            lambda: s.driver(case, framework, configuration, 'check', case.T, [], 'check', operators=operators))
+            if not (result.get('check') or {}).get('ok'):
+                log(f'    the model of {framework} ({configuration["name"]}) differs from C++QED or could not be built:',
+                    json.dumps(result.get('check') or result.get('failure', ''))[:400])
+
+
+def model_is_right(s, case, framework, configuration):
+    """Whether the comparison of the operators passed at this size; at sizes where they are not compared, at every smaller one."""
+    path = s.path(case, f'{framework}.{configuration["name"]}.check.json')
+    if os.path.exists(path):
+        return bool((read_json(path).get('check') or {}).get('ok'))
+    directory = os.path.join(s.out, 'units', case.system)
+    checks = [os.path.join(directory, size, f'{framework}.{configuration["name"]}.check.json') for size in os.listdir(directory)] if os.path.isdir(directory) else []
+    checks = [read_json(p) for p in checks if os.path.exists(p)]
+    return bool(checks) and all((c.get('check') or {}).get('ok') for c in checks)
+
+
+def solve_ladder(s, case, framework, configuration, problem, T, tag, reference, psi0=None, relative_first=False):
+    """The ladder of a framework for a deterministic problem, each run with its error, and for each accuracy the timing of the tolerance chosen."""
+    name = f'{framework}.{configuration["name"]}.{tag}'
+    if (why := s.left_out(framework, configuration, problem, case)) is not None:
+        return s.unit(case, name + '.ladder', lambda: {'framework': framework, 'runs': [], 'left_out': why})
+
+    def run(runs, what):
+        if framework == 'cppqed':
+            extra = ['--initState', psi0] if psi0 else []
+            return s.cppqed_runs(case, problem, configuration['picture'][problem], T, runs, extra)
+        return s.driver(case, framework, configuration, problem, T, runs, f'{tag}.{what}', psi0=psi0)
+
+    ladder = s.unit(case, name + '.ladder', lambda: with_errors(run(ladder_runs(framework), 'ladder'), reference, relative_first))
+    solved = [r for r in ladder.get('runs', []) if 'values' in r]
+    if not solved or solved[0]['seconds'][-1] > s.time_limit or ladder.get('failure', '').startswith('stopped'):
+        s.leave_out_from(framework, configuration, problem, case, (ladder.get('failure') or 'the loosest tolerance took longer than the limit, or failed')[:200])
+
+    for accuracy in ACCURACIES:
+        k, at = chosen(ladder, accuracy)
+        if at is None or framework == 'pyref':  # the reference driver is there for its results: its times mean nothing
+            continue
+        runs = [{'rtol': at['rtol'], 'atol': at['atol'], 'repeats': max(1, min(5, int(2. / max(at['seconds'][-1], 1e-3))))}]
+
+        def timing():
+            rounds = [with_errors(run(runs, f'timing-{accuracy:g}-{r}'), reference, relative_first) for r in range(s.rounds)]
+            seconds = [t for r in rounds for one in r.get('runs', []) for t in one.get('seconds', [])]
+            return {'framework': framework, 'accuracy': accuracy, 'rtol': at['rtol'], 'atol': at['atol'], 'error': at['error'],
+                    'seconds': seconds, 'median': statistics.median(seconds) if seconds else None,
+                    'stats': at.get('stats'), 'first_call': [r.get('seconds_first_call') for r in rounds], 'state': machine_state(s.core)}
+
+        s.unit(case, f'{name}.timing-{accuracy:g}', timing)
+    return ladder
+
+
+def master_equation(s, case, frameworks):
+    """Stage 2 of the head of this file, for one case."""
+    T = case.T
+    times = [k * (T / INTERVALS) for k in range(INTERVALS + 1)]
+    if case.closed:
+        reference = s.unit(case, 'reference.master', lambda: {'kind': 'closed formula', 'values': [case.closed(t) for t in times]})
+    else:
+        reference = s.unit(case, 'reference.master', lambda: {'kind': 'C++QED in the Schrödinger picture at the tightest tolerance',
+                           **s.cppqed(case, 'master', 'Sch', T, INTERVALS, *REFERENCE_TOLERANCE)})
+    if 'values' not in reference:
+        log('    no reference for the master equation:', reference.get('error'))
+        return
+    for framework in frameworks:
+        for configuration in s.configurations(framework, 'master', case):
+            if framework in ('cppqed', 'pyref') or model_is_right(s, case, framework, configuration):
+                solve_ladder(s, case, framework, configuration, 'master', T, 'master', reference['values'])
+
+
+def between_jumps(s, case, frameworks):
+    """The state that a trajectory reached, the time over which its norm decays, and the ladders of the evolution without jumps from it."""
+    T = case.T
+    state = s.work(case, 'trajectory.state')
+    picture = CONFIGURATIONS['cppqed'][0]['picture']['trajectories']
+
+    def reach():
+        one = s.cppqed(case, 'qjmc', picture, T, INTERVALS, 1e-8, 1e-14, ['--dumpState', state])
+        if 'error' in one:
+            return one
+        jumps = one['stats']['jumps']
+        # the norm decays by a factor of ten in about 2.3 mean waiting times
+        window = T if not jumps else float(f'{min(T, 2.3 * T / jumps):.2g}')
+        return {'jumps': jumps, 'window': window, 'values': one['values']}
+
+    reached = s.unit(case, 'reference.trajectory-state', reach)
+    if 'window' not in reached:
+        log('    no trajectory to take a state from:', reached.get('error'))
+        return None
+    if not os.path.exists(state):  # the unit is there from an earlier start, the state was not kept
+        s.cppqed(case, 'qjmc', picture, T, INTERVALS, 1e-8, 1e-14, ['--dumpState', state])
+    window = reached['window']
+    reference = s.unit(case, 'reference.nojump', lambda: {'kind': 'C++QED in the Schrödinger picture at the tightest tolerance', 'window': window,
+                       **s.cppqed(case, 'nojump', 'Sch', window, INTERVALS, *REFERENCE_TOLERANCE, ['--initState', state])})
+    if 'values' not in reference:
+        log('    no reference for the evolution between jumps:', reference.get('error'))
+        return None
+    for framework in frameworks:
+        for configuration in s.configurations(framework, 'nojump', case):
+            if framework in ('cppqed', 'pyref') or model_is_right(s, case, framework, configuration):
+                solve_ladder(s, case, framework, configuration, 'nojump', window, 'nojump', normalized(reference['values']), psi0=state, relative_first=True)
+    return window
+
+
+def trajectories(s, case, frameworks, master_reference):
+    """Stage 3 of the head of this file, for one case, after between_jumps."""
+    T = case.T
+    for framework in frameworks:
+        for configuration in s.configurations(framework, 'trajectories', case):
+            name = f'{framework}.{configuration["name"]}'
+            if not (framework in ('cppqed', 'pyref') or model_is_right(s, case, framework, configuration)):
+                continue
+            calibration = s.path(case, name + '.nojump.ladder.json')
+            if not os.path.exists(calibration):
+                continue
+            for accuracy in TRAJECTORY_ACCURACIES:
+                _, at = chosen(read_json(calibration), accuracy)
+
+                def run(seeds):
+                    one = {'rtol': at['rtol'], 'atol': at['atol'], 'norm_tol': accuracy, 'seeds': seeds, 'repeats': 1}
+                    if framework == 'cppqed':
+                        return s.cppqed_trajectories(case, configuration['picture']['trajectories'], T, one)
+                    result = s.driver(case, framework, configuration, 'trajectories', T, [one], f'trajectories-{accuracy:g}-{len(seeds)}')
+                    return result['runs'][0] if result.get('runs') else {'error': result.get('failure', 'no result')}
+
+                def ensemble():
+                    if at is None:
+                        return {'framework': framework, 'accuracy': accuracy, 'left_out': 'no tolerance of the ladder reaches this accuracy between jumps'}
+                    if (why := s.left_out(framework, configuration, 'trajectories', case)) is not None:
+                        return {'framework': framework, 'accuracy': accuracy, 'left_out': why}
+                    pilot = run([1, 2])
+                    if 'seconds' not in pilot:
+                        return {'framework': framework, 'accuracy': accuracy, **pilot}
+                    each = pilot['seconds'][-1] / 2
+                    count = min(TRAJECTORIES, int(s.time_limit / max(each, 1e-9)))
+                    if count < FEWEST_TRAJECTORIES:
+                        return {'framework': framework, 'accuracy': accuracy, 'seconds_each': each, 'pilot': pilot,
+                                'left_out': f'a trajectory takes {each:.0f} s: fewer than {FEWEST_TRAJECTORIES} within the limit'}
+                    result = run(list(range(1, count + 1)))
+                    if 'seconds' in result:
+                        result['seconds_each_mean'] = result['seconds'][-1] / result['trajectories']
+                    return {'framework': framework, 'accuracy': accuracy, 'tolerance_from': 'the evolution between jumps', **result,
+                            'state': machine_state(s.core)}
+
+                done = s.unit(case, f'{name}.trajectories-{accuracy:g}', ensemble)
+                if 'seconds_each' in done and 'left_out' in done:  # also when the unit is read after a restart
+                    s.leave_out_from(framework, configuration, 'trajectories', case, done['left_out'])
+
+            # the one case where a single trajectory has a reference: a ladder of its own
+            if case.closed:
+                times = [k * (T / INTERVALS) for k in range(INTERVALS + 1)]
+                reference = [case.closed(t) for t in times]
+
+                def single(runs):
+                    if framework == 'cppqed':
+                        return s.cppqed_runs(case, 'qjmc', configuration['picture']['trajectories'], T, runs, ['--normTol', '1e-6'])
+                    return s.driver(case, framework, configuration, 'trajectories', T, [{**r, 'seeds': [1], 'norm_tol': 1e-6} for r in runs], 'single-trajectory')
+
+                if s.left_out(framework, configuration, 'trajectories', case) is None:
+                    s.unit(case, name + '.single-trajectory.ladder', lambda: with_errors(single(ladder_runs(framework)), reference))
+
+
+# ── the machine ───────────────────────────────────────────────────────────────────────────────────────────────────────
+
+def machine_state(core):
+    res = {'time': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}
+    try:
+        with open('/proc/loadavg') as f:
+            res['load_average'] = ' '.join(f.read().split()[:3])
+        if core is not None:
+            with open('/proc/stat') as f:
+                res['steal_ticks'] = next(int(l.split()[8]) for l in f if l.split()[0] == f'cpu{core}')
+    except (OSError, StopIteration, IndexError):
+        pass
+    return res
+
+
+def machine_description():
+    res = {'machine': platform.machine(), 'system': f'{platform.system()} {platform.release()}'}
+    try:
+        lscpu = subprocess.run(['lscpu'], capture_output=True, text=True).stdout
+        wanted = ('Model name', 'CPU(s)', 'Thread(s) per core', 'Core(s) per socket', 'Socket(s)', 'L1d cache', 'L2 cache', 'L3 cache',
+                  'Hypervisor vendor', 'Virtualization type')
+        res['lscpu'] = {k.strip(): v.strip() for k, _, v in (l.partition(':') for l in lscpu.splitlines()) if k.strip() in wanted}
+        with open('/proc/meminfo') as f:
+            res['memory'] = next(l.split(':')[1].strip() for l in f if l.startswith('MemTotal'))
+    except OSError:
+        pass
+    return res
+
+
+# ── the whole ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+def collect(out):
+    """Everything that the units left, in one file: what report.py reads."""
+    units = {}
+    root = os.path.join(out, 'units')
+    for directory, _, files in sorted(os.walk(root)):
+        for name in sorted(files):
+            if name.endswith('.json'):
+                system, size = os.path.relpath(directory, root).split(os.sep)
+                units.setdefault(system, {}).setdefault(size, {})[name[:-len('.json')]] = read_json(os.path.join(directory, name))
+    session = read_json(os.path.join(out, 'session.json'))
+    write_json(os.path.join(out, 'results.json'), {**session, 'units': units})
+    return os.path.join(out, 'results.json')
+
+
+def models_only(build, suite_name):
+    """The operators of every executable against its model, in a directory that is removed afterwards: True if all agree."""
+    import tempfile
+    agree = True
+    with tempfile.TemporaryDirectory() as out:
+        s = Session(out, build, {}, None, 1, 300., True)
+        for system in cases.suite(suite_name):
+            seen = set()
+            for case in system['vector'] + system['matrix']:
+                if case.size in seen or case.model.dimension > min(CHECK_DIMENSION, max(PYREF_DIMENSION.values())):
+                    continue
+                seen.add(case.size)
+                operators = s.work(case, 'operators.txt')
+                done = subprocess.run([s.executable(case), *case.args, *case.picture_args('Sch'), '--dumpOperators', operators], capture_output=True, text=True)
+                if done.returncode:
+                    check = {'ok': False, 'why': done.stderr.strip()[-300:] or f'exit code {done.returncode}'}
+                else:
+                    result = s.driver(case, 'pyref', CONFIGURATIONS['pyref'][0], 'check', case.T, [], 'check', operators=operators)
+                    check = result.get('check') or {'ok': False, 'why': result.get('failure', 'no result')}
+                agree &= bool(check.get('ok'))
+                if 'K' in check:
+                    print(f"{case.name:28s} {str(case.model.dims):24s} {'agrees' if check['ok'] else 'DIFFERS'}: the largest deviation of an element is "
+                          f"{check['K']:.1e} in K, {max(check['J'], default=0.):.1e} in the jump operators ({len(check['J'])}), {check['psi0']:.1e} in the state")
+                else:
+                    print(f"{case.name:28s} {str(case.model.dims):24s} FAILED: {check.get('why')}")
+    return agree
+
+
+def option(args, name, default=None):
+    return args[args.index(name) + 1] if name in args else default
+
+
+def main():
+    args = sys.argv[1:]
+    valued = ('--build', '--drivers', '--suite', '--frameworks', '--systems', '--core', '--rounds', '--label', '--commit', '--time-limit')
+    positional = [a for i, a in enumerate(args) if not a.startswith('--') and (i == 0 or args[i - 1] not in valued)]
+    if '--models-only' in args:
+        if '--build' not in args or positional:
+            sys.exit(__doc__)
+        sys.exit(0 if models_only(os.path.abspath(option(args, '--build')), option(args, '--suite', 'smoke')) else 1)
+    if len(positional) != 1:
+        sys.exit(__doc__)
+    out = os.path.abspath(positional[0])
+    if '--collect' in args:
+        print(collect(out))
+        return
+    build = option(args, '--build')
+    if build is None:
+        sys.exit(__doc__)
+    suite_name = option(args, '--suite', 'full')
+    drivers = read_json(option(args, '--drivers')) if '--drivers' in args else {}
+    core = option(args, '--core')
+    s = Session(out, os.path.abspath(build), drivers, core, int(option(args, '--rounds', 3)), float(option(args, '--time-limit', 3600)), suite_name == 'smoke')
+    if s.runner and subprocess.run([*s.runner, 'true']).returncode:
+        sys.exit(f'cannot pin to core {core}')
+
+    available = ['cppqed', *s.drivers]
+    frameworks = option(args, '--frameworks', ','.join(available)).split(',')
+    if unknown := [f for f in frameworks if f not in available]:
+        sys.exit(f'no such framework here: {", ".join(unknown)} (there are: {", ".join(available)})')
+    if 'cppqed' not in frameworks:
+        sys.exit('C++QED makes the references: it cannot be left out')
+    systems = cases.suite(suite_name)
+    if '--systems' in args:
+        wanted = option(args, '--systems').split(',')
+        if unknown := [w for w in wanted if w not in [x['system'] for x in systems]]:
+            sys.exit(f'no such system: {", ".join(unknown)}')
+        systems = [x for x in systems if x['system'] in wanted]
+
+    commit = option(args, '--commit')
+    if commit is None:
+        commit = subprocess.run(['git', 'rev-parse', 'HEAD'], capture_output=True, text=True, cwd=HERE).stdout.strip()
+        if subprocess.run(['git', 'status', '--porcelain', '--untracked-files=no'], capture_output=True, text=True, cwd=HERE).stdout.strip():
+            commit += '-dirty'
+
+    session_file = os.path.join(out, 'session.json')
+    session = read_json(session_file) if os.path.exists(session_file) else {
+        'label': option(args, '--label', ''), 'suite': suite_name, 'commit': commit, 'date': time.strftime('%Y-%m-%d'), 'core': core,
+        'rounds': s.rounds, 'time_limit': s.time_limit, 'frameworks': frameworks, 'configurations': {f: CONFIGURATIONS[f] for f in frameworks},
+        'accuracies': ACCURACIES, 'trajectory_accuracies': TRAJECTORY_ACCURACIES, 'ladder': LADDER, 'atol_ratio': ATOL_RATIO,
+        'systems': [{**{k: x[k] for k in ('system', 'scanned', 'title')},
+                     'dimensions': {str(case.size): case.model.dimension for case in x['vector'] + x['matrix']}} for x in systems],
+        **machine_description(), 'starts': []}
+    if session['commit'] != commit or session['suite'] != suite_name:
+        sys.exit(f'{out} holds a session of the suite {session["suite"]} at the commit {session["commit"]}: another one needs a directory of its own')
+    session['starts'].append(machine_state(core))
+    write_json(session_file, session)
+
+    for system in systems:
+        log(system['title'])
+        matrix = {case.size: case for case in system['matrix']}
+        for case in system['vector']:
+            for c in [case] + ([matrix[case.size]] if case.size in matrix else []):
+                check_models(s, c, frameworks)
+        for case in system['matrix']:
+            master_equation(s, case, frameworks)
+        for case in system['vector']:
+            if between_jumps(s, case, frameworks) is not None:
+                reference = s.path(case, 'reference.master.json')
+                trajectories(s, case, frameworks, read_json(reference) if case.size in matrix and os.path.exists(reference) else None)
+
+    session['ends'] = session.get('ends', []) + [machine_state(core)]
+    write_json(session_file, session)
+    log('written', collect(out))
+
+
+if __name__ == '__main__':
+    main()

@@ -1,0 +1,12 @@
+# Qiskit Dynamics for the framework benchmarks (#80): session.sh installs this into env/qiskit-dynamics.
+#
+# 0.6.0 is its last release: the repository was archived on 2025-10-31. It needs qiskit <= 1.3 (qiskit.pulse, which
+# Qiskit 2 removed), and names no versions of JAX, numpy and scipy. Those below are the ones current when 0.6.0 was
+# released (2025-10-07), since nothing later was ever tested with it: JAX 0.8.2 changed the tracer types that its
+# array dispatch (arraylias, archived too) registers.
+qiskit-dynamics==0.6.0
+qiskit==1.3.0
+jax==0.7.2
+jaxlib==0.7.2
+numpy==2.3.3
+scipy==1.16.2

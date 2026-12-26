@@ -27,11 +27,14 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ninja-build libboost-dev libboost-json-dev libboost-serialization-dev libeigen3-dev libjemalloc-dev g++-13 g++-14 clang-18
 
+      # One job of the matrix also builds the executables of the framework benchmarks (benchmarks/frameworks), whose
+      # operators ctest then compares with the models that the other frameworks are given
       - name: Configure
         run: >
           cmake -B build -G Ninja
           -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
           -DCMAKE_CXX_COMPILER=${{ matrix.compiler }}
+          -DCPPQED_FRAMEWORK_BENCHMARKS=${{ matrix.compiler == 'g++-14' && matrix.build_type == 'Release' && 'ON' || 'OFF' }}
 
       - name: Build
         run: cmake --build build

@@ -1,0 +1,386 @@
+#!/usr/bin/env bash
+# Copyright András Vukics 2026. Distributed under the Boost Software License, Version 1.0. (See accompanying file LICENSE.txt)
+# A session of the framework benchmarks (#80) on a machine that doesn't have this repository: installs QuTiP,
+# QuantumOptics.jl and Qiskit Dynamics into this directory, builds C++QED from the bundle that bundle.sh made,
+# measures, and packs the results.
+#
+# Run it in the unpacked bundle (the directory cppqed-frameworks-session), with one of:
+#
+#   ./session.sh check    seconds: are the compiler, CMake, Python and taskset there, is there room, can the servers
+#                         of the installs be reached? Configures the build of C++QED, changes nothing else. Do this first.
+#   ./session.sh start [--smoke] [--core C] [--label TEXT] [--rounds N] [--jobs N] [--time-limit SECONDS]
+#                      [--frameworks LIST] [--systems LIST] [--no-install]
+#                         starts the session detached from the terminal and returns at once: it goes on if the
+#                         connection drops. It installs what is not there yet (about half an hour, 6 GB), builds
+#                         (minutes), measures, and packs.
+#   ./session.sh status   where it is: the end of its log, and whether it has finished. As often as you like.
+#
+# First a smoke session, then the real one, in the same directory:
+#
+#   ./session.sh start --smoke    every system at its smallest sizes, with every framework and every kind of problem:
+#                                 it tells within the hour whether everything works on this machine. When status says
+#                                 FINISHED, copy results-smoke.tar.gz back, and wait for it to be looked at.
+#   ./session.sh start            the measurements: a day or more (a single solution may take --time-limit).
+#                                 When status says FINISHED, copy results.tar.gz back.
+#
+# A session that was stopped (the machine restarted, or something failed and was repaired) goes on where it was when
+# it is started again with the same options: what is installed, built or measured is not done again.
+#
+#   --core C         the core that every measured process is pinned to (default 10, as in the earlier sessions on the
+#                    16-core cloud machine). Pick one that handles no device interrupts
+#   --label TEXT     the name of the machine in the results (default: zen2-vm)
+#   --rounds N       processes per timing, whose median is taken (default 3)
+#   --jobs N         compilers at once (default: one per 2.5 GB of free memory, and no more than the cores)
+#   --time-limit S   seconds that a single solution may take (default 3600, in a smoke session 300). A framework that
+#                    takes longer at a size is left out at the larger ones
+#   --frameworks, --systems   only these, separated by commas (cppqed/benchmarks/frameworks/run.py has the names)
+#   --no-install     install nothing: the session runs with the frameworks that are under env/ already, if any
+#
+# What is installed, all of it under env/ in this directory and nothing as root:
+#   - uv, a single program, which fetches a Python of its own and makes two environments with it: one for QuTiP,
+#     one for Qiskit Dynamics with JAX;
+#   - Julia, and QuantumOptics.jl with what it depends on.
+#   The versions are in cppqed/benchmarks/frameworks/env; what was installed in the end is packed with the results.
+#   The servers that have to be reachable: github.com, pypi.org, files.pythonhosted.org, julialang-s3.julialang.org and
+#   pkg.julialang.org. A framework that cannot be installed is left out and the session goes on with the others:
+#   the log says so, and env/install-NAME.log why. To try that install again, remove env/failed-NAME and start again.
+#
+# The toolchain of C++QED is looked for under $TOOLCHAIN (default ~/opt/toolchain: bin, lib64, the packages), and
+# where it is not there, in the system.
+set -euo pipefail
+
+cd "$(dirname "$0")"
+root=$PWD
+log=$root/session.log
+env=$root/env
+frameworks=$root/cppqed/benchmarks/frameworks
+
+die() { echo "session.sh: $*" >&2; exit 2; }
+
+[[ -f COMMIT && -d cppqed && -d deps ]] || die "run this in the unpacked bundle (COMMIT, cppqed and deps are expected here)"
+
+# shellcheck source=env/versions.sh
+source "$frameworks/env/versions.sh"
+
+TOOLCHAIN=${TOOLCHAIN:-$HOME/opt/toolchain}
+if [[ -d $TOOLCHAIN ]]; then
+  export PATH=$TOOLCHAIN/bin:$PATH
+  export LD_LIBRARY_PATH=$TOOLCHAIN/lib64:$TOOLCHAIN/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
+  prefix=(-DCMAKE_PREFIX_PATH="$TOOLCHAIN")
+else
+  prefix=()
+fi
+
+# everything that uv and Julia keep goes under env/
+export UV_CACHE_DIR=$env/uv-cache UV_PYTHON_INSTALL_DIR=$env/python UV_PYTHON_BIN_DIR=$env/python-bin UV_NO_CONFIG=1 UV_MANAGED_PYTHON=1
+export JULIA_DEPOT_PATH="$env/julia-depot:" JULIA_PKG_PRECOMPILE_AUTO=0 JULIA_NUM_PRECOMPILE_TASKS=4
+
+uv_url=https://github.com/astral-sh/uv/releases/download/$UV_VERSION/uv-x86_64-unknown-linux-gnu.tar.gz
+julia_url=https://julialang-s3.julialang.org/bin/linux/x64/${JULIA_VERSION%.*}/julia-$JULIA_VERSION-linux-x86_64.tar.gz
+
+configure() {
+  cmake -S cppqed -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DCPPQED_FRAMEWORK_BENCHMARKS=ON \
+        -DCMAKE_CXX_COMPILER="$(command -v g++)" "${prefix[@]}" \
+        -DFETCHCONTENT_FULLY_DISCONNECTED=ON \
+        -DFETCHCONTENT_SOURCE_DIR_CPPQED-MULTIDIAGONAL="$root/deps/cppqed-multidiagonal" \
+        -DFETCHCONTENT_SOURCE_DIR_POPL="$root/deps/popl" \
+        -DFETCHCONTENT_SOURCE_DIR_PCG-CPP="$root/deps/pcg-cpp" \
+        -DFETCHCONTENT_SOURCE_DIR_XOSHIRO-CPP="$root/deps/xoshiro-cpp"
+}
+
+reachable() {  # whether a server answers
+  python3 - "$1" <<'EOF'
+import sys, urllib.request
+try:
+    urllib.request.urlopen(urllib.request.Request(sys.argv[1], method='HEAD'), timeout=15)
+except urllib.error.HTTPError:
+    pass  # it answered
+except Exception as e:
+    sys.exit(f'{type(e).__name__}: {e}')
+EOF
+}
+
+check() {
+  local ok=yes
+  echo "toolchain:  $([[ -d $TOOLCHAIN ]] && echo "$TOOLCHAIN" || echo "the system's ($TOOLCHAIN is not there)")"
+  for tool in g++ cmake python3 taskset tar sha256sum; do
+    if command -v $tool >/dev/null; then
+      printf '%-11s %s: %s\n' "$tool:" "$(command -v $tool)" "$($tool --version 2>&1 | head -1)"
+    else
+      printf '%-11s MISSING\n' "$tool:"; ok=no
+    fi
+  done
+  [[ $ok == yes ]] || die "something is missing, see above"
+  python3 -c 'import sys; sys.exit(sys.version_info < (3, 8))' || die "python3 is older than 3.8"
+  echo "memory:     $(awk '/MemAvailable/{printf "%.1f GB available", $2/1048576}' /proc/meminfo), $(nproc) cores"
+  echo "room here:  $(df -BG --output=avail . | tail -1 | tr -d ' ') (the installs take about 6 GB)"
+  echo
+  if [[ -n ${SESSION_NO_NETWORK:-} ]]; then
+    echo "the servers of the installs are not asked (SESSION_NO_NETWORK is set)"
+  else
+    echo "the servers of the installs:"
+    for url in "$uv_url" https://pypi.org/simple/qutip/ https://files.pythonhosted.org/ "$julia_url" https://pkg.julialang.org/registries; do
+      local host=${url#https://}; host=${host%%/*}
+      if why=$(reachable "$url" 2>&1); then printf '  %-30s reachable\n' "$host"; else printf '  %-30s NOT REACHABLE (%s)\n' "$host" "$why"; ok=no; fi
+    done
+    [[ $ok == yes ]] || echo "  a framework whose server cannot be reached will be left out of the session"
+  fi
+  echo
+  echo "configuring the build (C++QED at $(cut -c1-8 COMMIT)) …"
+  if configure > configure.log 2>&1; then
+    grep -E 'Instruction set|Memory allocator|Found Boost|Eigen [0-9]|compiler identification|framework benchmarks' configure.log | sed 's/^-- /  /'
+    echo
+    echo "READY: ./session.sh start --smoke"
+  else
+    echo
+    grep -B2 -A12 -E 'CMake Error' configure.log | head -60
+    die "configuring failed: the whole output is in $root/configure.log"
+  fi
+}
+
+# ── the installs: each is a process of its own, called by `step`, so that it stops at its first error ────────────────
+
+fetch() {  # URL FILE SHA256: downloads unless the file is there already with the right checksum
+  local url=$1 file=$2 sum=$3
+  if [[ -f $file ]] && echo "$sum  $file" | sha256sum -c - >/dev/null 2>&1; then return 0; fi
+  rm -f "$file"
+  if command -v curl >/dev/null; then
+    curl -fsSL --retry 3 -o "$file" "$url"
+  else
+    python3 -c 'import shutil, sys, urllib.request
+with urllib.request.urlopen(sys.argv[1], timeout=300) as r, open(sys.argv[2], "wb") as f: shutil.copyfileobj(r, f)' "$url" "$file"
+  fi
+  echo "$sum  $file" | sha256sum -c -
+}
+
+python_environment() {  # NAME, and a line of Python that imports what was installed
+  local name=$1
+  "$env/uv/uv" venv --clear --python "$PYTHON_VERSION" "$env/$name"
+  if [[ -f $frameworks/env/$name.lock ]]; then  # the packages of an earlier session, to the last one
+    "$env/uv/uv" pip sync --python "$env/$name" "$frameworks/env/$name.lock"
+  else
+    "$env/uv/uv" pip install --python "$env/$name" -r "$frameworks/env/requirements-$name.txt"
+  fi
+  "$env/uv/uv" pip freeze --python "$env/$name" > "$env/$name.freeze"
+  "$env/$name/bin/python" -c "$2"
+}
+
+install() {
+  case $1 in
+    uv)
+      mkdir -p "$env/uv"
+      fetch "$uv_url" "$env/uv.tar.gz" "$UV_SHA256"
+      tar -xzf "$env/uv.tar.gz" --strip-components 1 -C "$env/uv"
+      "$env/uv/uv" --version
+      "$env/uv/uv" python install "$PYTHON_VERSION"
+      ;;
+    qutip)
+      python_environment qutip 'import qutip; print("QuTiP", qutip.__version__)'
+      ;;
+    qiskit-dynamics)
+      python_environment qiskit-dynamics 'import jax, qiskit, qiskit_dynamics; print("Qiskit Dynamics", qiskit_dynamics.__version__, "qiskit", qiskit.__version__, "jax", jax.__version__)'
+      ;;
+    julia)
+      fetch "$julia_url" "$env/julia.tar.gz" "$JULIA_SHA256"
+      rm -rf "$env/julia"; mkdir -p "$env/julia" "$env/julia-project"
+      tar -xzf "$env/julia.tar.gz" --strip-components 1 -C "$env/julia"
+      if [[ -f $frameworks/env/julia/Manifest.toml ]]; then  # the packages of an earlier session, to the last one
+        cp "$frameworks/env/julia/Project.toml" "$frameworks/env/julia/Manifest.toml" "$env/julia-project/"
+      fi
+      "$env/julia/bin/julia" --startup-file=no --project="$env/julia-project" -e '
+        using Pkg
+        if isfile(joinpath(dirname(Base.active_project()), "Manifest.toml"))
+            Pkg.instantiate()
+        else
+            try
+                Pkg.add([PackageSpec(name="QuantumOptics", version=ARGS[1]), PackageSpec(name="JSON", version=ARGS[2])])
+            catch  # the driver reads its jobs with either major version of JSON: let the resolver choose
+                Pkg.add([PackageSpec(name="QuantumOptics", version=ARGS[1]), PackageSpec(name="JSON")])
+            end
+        end
+        Pkg.precompile()
+        Pkg.status(mode=Pkg.PKGMODE_MANIFEST)' "$QUANTUMOPTICS_VERSION" "$JSON_VERSION"
+      "$env/julia/bin/julia" --startup-file=no --project="$env/julia-project" -e 'using QuantumOptics; import JSON; println("QuantumOptics.jl ", pkgversion(QuantumOptics), " on Julia ", VERSION)'
+      ;;
+    *) die "no such install: $1";;
+  esac
+}
+
+step() {  # NAME: installs it unless that is done, or has failed before
+  local name=$1
+  [[ -f $env/done-$name ]] && return 0
+  if [[ -f $env/failed-$name ]]; then
+    echo "$(date '+%F %T') $name could not be installed before (env/install-$name.log): it is left out. To try again, remove env/failed-$name"
+    return 0
+  fi
+  echo "$(date '+%F %T') installing $name"
+  if "$root/session.sh" install "$name" > "$env/install-$name.log" 2>&1; then
+    date '+%F %T' > "$env/done-$name"
+    tail -1 "$env/install-$name.log" | sed 's/^/                    /'
+  else
+    touch "$env/failed-$name"
+    echo "$(date '+%F %T') $name could not be installed: it is left out. The end of env/install-$name.log:"
+    tail -15 "$env/install-$name.log" | sed 's/^/    /'
+  fi
+}
+
+# how run.py starts each framework that is there
+write_drivers() {
+  python3 - "$env" "$frameworks/drivers" <<'EOF'
+import json, os, sys
+env, drivers = sys.argv[1:]
+res = {}
+if os.path.exists(f'{env}/done-qutip'):
+    res['qutip'] = [f'{env}/qutip/bin/python', f'{drivers}/qutip_driver.py']
+if os.path.exists(f'{env}/done-qiskit-dynamics'):
+    res['qiskit-dynamics'] = [f'{env}/qiskit-dynamics/bin/python', f'{drivers}/qiskit_dynamics_driver.py']
+if os.path.exists(f'{env}/done-julia'):
+    res['quantumoptics'] = [f'{env}/julia/bin/julia', '--startup-file=no', f'--project={env}/julia-project', f'{drivers}/quantumoptics_driver.jl']
+with open(f'{env}/drivers.json', 'w') as f:
+    json.dump(res, f, indent=1)
+print('                    the frameworks beside C++QED:', ', '.join(res) or 'none')
+EOF
+}
+
+# The time of compiling each executable, one compiler at a time: what C++QED has instead of just-in-time compilation
+compile_times() {
+  local sources=cppqed/benchmarks/frameworks/cppqed target start
+  touch $sources/*.cc
+  for target in $(sed -n 's/^build benchmarks\/frameworks\/cppqed\/\(bench_[a-z0-9_]*\):.*/\1/p' build/build.ninja 2>/dev/null || true) \
+                $(sed -n 's/^\(bench_[a-z0-9_]*\):.*/\1/p' build/benchmarks/frameworks/cppqed/Makefile 2>/dev/null | sort -u || true); do
+    start=$(date +%s.%N)
+    cmake --build build --target "$target" -j 1 >> build.log 2>&1
+    echo "$target $(awk -v a="$start" -v b="$(date +%s.%N)" 'BEGIN{printf "%.1f", b-a}') s"
+  done
+}
+
+running() { [[ -f session.pid ]] && kill -0 "$(cat session.pid)" 2>/dev/null; }
+
+status() {
+  local suite found=no
+  for suite in smoke full; do
+    local out=results; [[ $suite == smoke ]] && out=results-smoke
+    if [[ -f FINISHED-$suite ]]; then
+      echo "the $suite session FINISHED: $(cat FINISHED-$suite). Copy back: $root/$out.tar.gz"; found=yes
+    elif [[ -f FAILED-$suite ]]; then
+      echo "the $suite session FAILED: $(cat FAILED-$suite)"; found=yes
+    fi
+  done
+  if running; then
+    echo "running since $(date -r session.pid '+%F %T'), now $(date '+%T'); units of work done: $(find results results-smoke -path '*/units/*' -name '*.json' 2>/dev/null | wc -l)"
+    tail -8 "$log"
+  elif [[ -f $log ]]; then
+    [[ $found == yes ]] || echo "not running, and not finished: it was stopped. ./session.sh start goes on from where it was"
+    echo; echo "the end of the log:"; tail -25 "$log"
+  else
+    echo "not started: ./session.sh start --smoke"
+  fi
+}
+
+# ── the session itself: called by start, detached ─────────────────────────────────────────────────────────────────────
+
+session() {
+  local suite=$1 core=$2 label=$3 rounds=$4 jobs=$5 limit=$6 only_frameworks=$7 only_systems=$8 installing=$9
+  local out=results; [[ $suite == smoke ]] && out=results-smoke
+  trap 'echo "$(date "+%F %T") stopped at: $BASH_COMMAND" > FAILED-'"$suite" ERR
+
+  echo "$(date '+%F %T') $suite session on $label, C++QED at $(cat COMMIT), core $core, $rounds processes per timing, $limit s for a solution"
+
+  mkdir -p "$env" "$out"
+  if [[ $installing == yes ]]; then
+    step uv
+    if [[ -f $env/done-uv ]]; then
+      step qutip
+      step qiskit-dynamics
+    else
+      echo "                    without uv there is no Python environment: QuTiP and Qiskit Dynamics are left out"
+    fi
+    step julia
+  else
+    echo "                    nothing is installed (--no-install)"
+  fi
+  write_drivers
+
+  [[ -f build/CMakeCache.txt ]] || configure > configure.log 2>&1
+  echo "$(date '+%F %T') building with $jobs compilers at once"
+  if ! cmake --build build --target frameworkBenchmarks -j "$jobs" > build.log 2>&1; then
+    echo "the build failed; the end of build.log:"; tail -60 build.log
+    echo "$(date '+%F %T') the build failed: its output is in $root/build.log" > "FAILED-$suite"
+    exit 1
+  fi
+
+  {
+    echo "revision:     $(cat COMMIT)"
+    echo "dependencies: $(tr '\n' ' ' < DEPENDENCIES)"
+    echo "compiler:     $(command -v g++): $(g++ --version | head -1)"
+    echo "build type:   $(sed -n 's/^CMAKE_BUILD_TYPE:[A-Z]*=//p' build/CMakeCache.txt)"
+    echo "-march:       $(sed -n 's/^CPPQED_ARCH:[A-Z]*=//p' build/CMakeCache.txt)"
+    grep -E 'Memory allocator|Found Boost|Eigen [0-9]' configure.log | sed 's/^-- /              /'
+  } > "$out/build.txt"
+
+  echo "$(date '+%F %T') measuring"
+  # shellcheck disable=SC2086
+  python3 "$frameworks/run.py" "$out" --build build --drivers "$env/drivers.json" --suite "$suite" --core "$core" --rounds "$rounds" \
+          --label "$label" --commit "$(cat COMMIT)" --time-limit "$limit" \
+          ${only_frameworks:+--frameworks "$only_frameworks"} ${only_systems:+--systems "$only_systems"}
+  python3 "$frameworks/report.py" "$out/results.json" > "$out/REPORT.md"
+
+  if [[ $suite == full ]]; then
+    echo "$(date '+%F %T') the time of compiling each executable"
+    compile_times | tee "$out/compile-times.txt"
+  fi
+
+  echo "$(date '+%F %T') packing"
+  mkdir -p "$out/env"
+  cp configure.log build.log COMMIT DEPENDENCIES "$out/"
+  cp "$env"/*.freeze "$env"/install-*.log "$env/drivers.json" "$out/env/" 2>/dev/null || true
+  cp "$env/julia-project/Project.toml" "$env/julia-project/Manifest.toml" "$out/env/" 2>/dev/null || true
+  cp "$log" "$out/session.log"
+  # without the states that were handed from one framework to another: they are large, and made again by a run
+  tar -czf "$out.tar.gz" --exclude='*.state' "$out"
+  date '+%F %T' > "FINISHED-$suite"
+  echo "$(date '+%F %T') finished: $out.tar.gz ($(du -h "$out.tar.gz" | cut -f1))"
+}
+
+# ── the commands ───────────────────────────────────────────────────────────────────────────────────────────────────────
+
+command=${1:-}; shift || true
+case $command in
+  check) check;;
+  status) status;;
+  install) install "$@";;
+  start)
+    suite=full; core=10; label=zen2-vm; rounds=3; jobs=; limit=; only_frameworks=; only_systems=; installing=yes
+    while [[ $# -gt 0 ]]; do
+      case $1 in
+        --smoke)      suite=smoke; shift;;
+        --core)       core=${2:?--core needs a core number}; shift 2;;
+        --label)      label=${2:?--label needs a text}; shift 2;;
+        --rounds)     rounds=${2:?--rounds needs a number}; shift 2;;
+        --jobs)       jobs=${2:?--jobs needs a number}; shift 2;;
+        --time-limit) limit=${2:?--time-limit needs a number of seconds}; shift 2;;
+        --frameworks) only_frameworks=${2:?--frameworks needs a list}; shift 2;;
+        --systems)    only_systems=${2:?--systems needs a list}; shift 2;;
+        --no-install) installing=no; shift;;
+        *) die "unknown option $1";;
+      esac
+    done
+    [[ -n $limit ]] || { [[ $suite == smoke ]] && limit=300 || limit=3600; }
+    [[ $label =~ ^[A-Za-z0-9._-]+$ ]] || die "--label: letters, digits, dots, dashes and underscores only: $label"
+    running && die "a session is running here already: ./session.sh status"
+    [[ ! -e FINISHED-$suite ]] || die "this directory has the finished $suite session: for another one unpack the bundle elsewhere"
+    taskset -c "$core" true 2>/dev/null || die "cannot pin to core $core: choose another with --core"
+    if [[ -z $jobs ]]; then
+      jobs=$(awk -v n="$(nproc)" '/MemAvailable/{j=int($2/1048576/2.5); if (j<1) j=1; if (j>n) j=n; print j}' /proc/meminfo)
+    fi
+    rm -f "FAILED-$suite"
+    # detached from the terminal and from the session of the login: a dropped connection doesn't stop it
+    setsid nohup "$0" run-detached "$suite" "$core" "$label" "$rounds" "$jobs" "$limit" "$only_frameworks" "$only_systems" "$installing" >> "$log" 2>&1 < /dev/null &
+    echo $! > session.pid
+    sleep 1
+    echo "started the $suite session (process $(cat session.pid)). It goes on without this connection."
+    echo "Look in with: $root/session.sh status"
+    ;;
+  run-detached) session "$@";;
+  *) sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 2;;
+esac

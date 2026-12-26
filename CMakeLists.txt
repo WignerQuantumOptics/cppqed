@@ -158,6 +158,12 @@ if(BUILD_TESTING)
   add_subdirectory(tests)
 endif()
 
+# The executables of the benchmarks against other frameworks (benchmarks/frameworks, #80): not part of a usual build
+option(CPPQED_FRAMEWORK_BENCHMARKS "Build the executables of benchmarks/frameworks" OFF)
+if (CPPQED_FRAMEWORK_BENCHMARKS)
+  add_subdirectory(benchmarks/frameworks/cppqed)
+endif ()
+
 #if (EXISTS ${PROJECT_SOURCE_DIR}/OwnScripts)
 #  add_subdirectory(scripts)
 #endif()

@@ -1,0 +1,247 @@
+# C++QED against other frameworks, at equal accuracy
+
+How long does C++QED take for a problem that QuTiP, QuantumOptics.jl or Qiskit Dynamics solves as well, when all of
+them are asked for the same accuracy, and how does that change with the dimension of the Hilbert space? This
+directory has the suite that measures it ([#80](https://github.com/WignerQuantumOptics/cppqed/issues/80)): the
+systems, a driver for each framework, the script that runs a session, and the script that makes the tables.
+
+**State, 2026-12-26.** The suite is written, and no session has been run yet.
+- Tried on the development machine: the C++QED executables, the definition of every system (each agrees with the
+  operators that its executable applies, element by element, to 1e-14), the whole procedure of a session with C++QED
+  and the reference driver, and the bundle that carries it to another machine.
+- Not tried at all: the drivers of QuTiP, QuantumOptics.jl and Qiskit Dynamics, and the installation of the three.
+  They are written from the documentation and the sources of the versions named below, and none of the three was
+  installed where they were written. The first smoke session is their first run.
+
+So there are no results here yet. They will be in `results/`, one directory for each session.
+
+## What is compared
+
+Three kinds of problems, on a single core:
+
+| | C++QED | QuTiP | QuantumOptics.jl | Qiskit Dynamics |
+|---|---|---|---|---|
+| the master equation | `Master` | `MESolver` | `timeevolution.master` | `Solver` with dissipators |
+| a quantum-jump trajectory | `QuantumJumpMonteCarlo` | `MCSolver` | `timeevolution.mcwf` | — |
+| the evolution between two jumps | `Schrödinger` | `SESolver` | `timeevolution.schroedinger` | `Solver` |
+
+The third one is the Schrödinger equation with the non-Hermitian Hamiltonian H − (i/2)ΣJ†J. It is what a trajectory
+integrates between two jumps, it is what the tolerances of the trajectories are calibrated on (below), and it is the
+one problem of a state vector that all four solve.
+
+The figure of merit is the **time of a solution at a given accuracy**: 1e-4 and 1e-7 for the master equation and the
+evolution between jumps, 1e-4 and 1e-6 for trajectories. The published comparisons of such frameworks (the
+[benchmarks of QuantumOptics.jl](https://github.com/qojulia/QuantumOptics.jl-benchmarks), those of the
+[QuantumToolbox.jl paper](https://doi.org/10.22331/q-2025-09-29-1866)) give every framework the same tolerances
+instead. That compares the frameworks at accuracies that differ, because the integrators differ: C++QED's
+Cash–Karp 5(4) bounds the largest error of an element, the Dormand–Prince and Verner pairs of the others a root mean
+square over the elements, and QuTiP's default is a multistep method.
+
+## The same system in every framework
+
+A system exists in two forms (`cases.py`):
+
+1. the command line of its C++QED executable (`cppqed/`), which builds it from the framework's elements, as an
+   executable of `examples/` does;
+2. a **model**: the Hamiltonian, the jump operators, the observables and the initial state, each a sum of products of
+   small matrices, one factor for a subsystem at most.
+
+The driver of a framework builds its operators from the model with the framework's own tensor products
+(`qutip.tensor`; `tensor`, `LazyTensor` and `LazySum` in QuantumOptics.jl; Kronecker products of sparse matrices for
+Qiskit Dynamics, which has no operators of its own). So a driver has no physics in it, and no conventions to get
+wrong: which state of a qubit is the upper one, which factor of a product is the fast index, whether a rate is that of
+the amplitude or of the population are all settled once, in the model.
+
+That the two forms are the same system is checked, not assumed. With `--dumpOperators` an executable writes out what
+it applies: the matrix that its Hamiltonian adds to dψ/dt, −iH − ½ΣJ†J, each jump operator and the initial state,
+column by column from the images of the basis states. **Every driver compares what it built with these, element by
+element, before anything is timed** (up to a dimension of 1500; the tolerance is 1e-12). A framework whose model
+differs is not timed.
+
+`drivers/pyref.py` is a fifth implementation, in plain Python with nothing but its standard library: the operators
+from the model, a Dormand–Prince integrator, and each of the three problems. It is not one of the frameworks compared,
+and its times mean nothing. It is there so that the models and the procedure can be checked on any machine that has
+Python, and so that at the smallest sizes every framework is compared with a solver that shares no code with any of
+them.
+
+## Equal accuracy
+
+For the master equation and for the evolution between jumps, for each framework and each of its configurations:
+
+1. **A ladder of tolerances** of its ODE integrator: relative tolerances from 1e-2 to 1e-12, two for each decade. The
+   absolute tolerance follows at the ratio that the framework has by default (1e-6 of the relative one in C++QED,
+   1e-2 in the others).
+2. **The error of each run** against a reference: the largest deviation of an observable at one of ten instants,
+   relative to the largest size the observable takes where that is above 1 (a photon number of hundreds is compared
+   relatively, a population absolutely). The reference is a closed formula where there is one, otherwise C++QED in
+   the Schrödinger picture at a tolerance of 1e-13.
+3. **The tolerance for an accuracy** is the loosest one of the ladder whose run is within the accuracy, together with
+   every tighter run.
+4. **The time** is that of this run, measured again: the median over three processes (`--rounds`), each of which
+   solves up to five times.
+
+So every framework is free to be as accurate as it is at a given setting: what is compared is what it costs to get
+there. A framework that is more accurate than asked at its loosest tolerance (an explicit integrator held back by
+stability is) gets the time of that.
+
+**Trajectories** have no reference to be accurate against: a small difference decides which jump comes next, and two
+frameworks never draw the same random numbers. So the tolerance of a framework is calibrated on the evolution between
+two jumps, which is deterministic:
+
+1. C++QED runs a trajectory and writes out the state that it reached, and from the number of its jumps the time over
+   which the norm of a state decays about tenfold.
+2. Every framework solves the evolution without jumps from that state over that time, on the ladder, as above. This
+   is the integrator, the Hamiltonian and the stiffness of its trajectories.
+3. Trajectories are then run with the tolerance that this gives, and with the same accuracy for the instant of a jump
+   where the framework has a parameter for it (`--normTol` in C++QED; `norm_tol` in QuTiP, with `norm_t_tol` a
+   hundredth of it; QuantumOptics.jl finds the instant as a root on the interpolant of a step). 64 of them, or as
+   many as fit into the time limit, but at least 8. The time is that of a trajectory on average.
+4. Their averages are compared with the master equation where that was solved, and with the averages of C++QED's
+   trajectories elsewhere, in units of the standard error; and so is the number of jumps of a trajectory.
+
+A trajectory is less accurate than its evolution between two jumps, since the errors add up along it. How much less
+is measured on the one system where it can be: a driven, damped mode stays in a coherent state whatever the jumps, so
+there a *single trajectory* has a closed formula as its reference, and gets a ladder of its own.
+
+## What is timed
+
+- **The call of the solver**: for C++QED the construction of the trajectory and its run, timed inside the executable
+  (`cppqed/Benchmark.h`); for QuTiP the construction of the solver, where it builds the Liouvillian, and its run; for
+  QuantumOptics.jl the call of `timeevolution.…`; for Qiskit Dynamics the construction of the `Solver`, the solution,
+  and the expectation values, which it leaves to the user.
+- **Not in it:** the start of a process, the construction of the operators, and whatever a framework compiles when it
+  is first called. The last is reported on its own: the first solution of a process for Julia and JAX, and for C++QED
+  the time of compiling each executable (`compile-times.txt` of a session).
+- **One core, one thread.** Every measured process is pinned to the same core, and the thread pools of BLAS, Julia
+  and JAX are set to one thread.
+- **Ten instants of output**, at which every framework evaluates the same observables.
+- Subnormal numbers are flushed to zero in C++QED (#105) and in the QuantumOptics.jl driver, as that package's own
+  benchmarks do.
+- **A time limit** for a single solution (an hour by default). A framework that exceeds it at a size is left out at
+  the larger ones, and the tables say so.
+
+## The systems
+
+κ = 1 is the unit of frequency; decay rates are those of the amplitudes, as everywhere in C++QED.
+
+| system | subsystems | scanned | state vector up to | density operator up to |
+|---|---|---|---|---|
+| `cavity`: a driven, damped mode | 1 | the cutoff, 32 to 2048 | 2048 | 512 |
+| `kerr`: the same with a Kerr nonlinearity | 1 | the cutoff | 2048 | 512 |
+| `jaynes-cummings`: a qubit in a driven cavity | 2 | the cutoff, 16 to 2048 | 4096 | 1024 |
+| `atoms`: driven three-level atoms in a cavity | 2 to 7 | the number of atoms, 1 to 6 | 8748 | 972 |
+| `particle`: a particle moving in a driven cavity | 2 | the momentum grid, 2^5 to 2^10 | 8192 | 1024 |
+| `qo-cavity`, `qo-jaynes-cummings` | 1, 2 | the cutoff, to 2000 | 4000 | 640 |
+
+- **The first five grow with what they hold.** In `cavity`, `kerr` and `jaynes-cummings` the drive is set so that the
+  photon number is a fixed fraction of the cutoff (an eighth, a quarter); in `particle` the wave packet is as wide in
+  momentum as an eighth of the grid's half width. A larger space is then needed, not only paid for.
+- **`cavity` has a closed formula**, for the master equation and for a single trajectory.
+- **`atoms`** is the system whose dimension grows with the number of subsystems. C++QED has that number in the type,
+  so there is an executable for each (`-DATOMS=M`). Each atom is a ladder of three levels that drive and mode couple
+  to on both transitions, as for a weakly anharmonic oscillator; the atoms are detuned from one another.
+- **`particle`** is the system with a quadratic spectrum: the kinetic energy, which C++QED's interaction picture
+  takes out of the ODE, and which bounds the step of every integrator that has it in the ODE.
+- **`qo-cavity` and `qo-jaynes-cummings` are the two time-evolution cases of the benchmarks of QuantumOptics.jl**
+  (Fig. 6 of [Krämer et al., Comput. Phys. Commun. 227, 109 (2018)](https://doi.org/10.1016/j.cpc.2018.02.004)), with
+  their parameters. There the cutoff grows and nothing else does: the levels that the scan adds stay empty. They are
+  here because they are the cases that readers know, and because they are the other kind of scan.
+
+`cases.py` has the parameters of each, with the reasons.
+
+## The configurations
+
+A framework is run in more than one configuration, and each is reported: its default, and what its documentation or
+its developers recommend for speed. `run.py` lists them (`CONFIGURATIONS`); each driver describes its own at its head.
+
+- **C++QED**: `default`, which is the interaction picture for trajectories and its unitary part for the master
+  equation (`benchmarks/picture` has why), and `Sch`, the Schrödinger picture, which shows how much of a result is
+  the picture.
+- **QuTiP 5.4.0**: the integrators `adams` (the default of the master equation), `vern7` (the default of
+  trajectories) and `tsit5`, with the operators stored as CSR; `vern7` with them as `Dia`; and `vern7` with the
+  master equation in matrix form instead of as a Liouvillian of the squared dimension.
+- **QuantumOptics.jl 1.2.10** on Julia 1.13.5, with its default integrator (Dormand–Prince 5(4)): `sparse` operators
+  of the whole space, and `lazy` ones (`LazySum` of `LazyTensor`), which are never formed in the whole space, as
+  C++QED's are not.
+- **Qiskit Dynamics 0.6.0**: dense with SciPy's `DOP853` (its default), the same in the rotating frame of the
+  diagonal of the Hamiltonian, dense and compiled with JAX, sparse with JAX in the rotating frame (what its
+  documentation recommends for larger systems), and sparse with SciPy. It has no trajectories, and its `Solver` takes
+  the operators as dense arrays, which bounds the dimension at 4096 here.
+
+**Qiskit Dynamics is no longer maintained:** 0.6.0 (October 2025) is its last release, and its repository was
+archived that month. It needs `qiskit` 1.3.0 and is run with the JAX of its time (0.7.2). It is in the suite because
+the comparison was decided with it (roadmap, D4); whether it stays is to be decided with the first results.
+
+## Running a session
+
+A session is run by `run.py`, which needs only Python 3.8 and a build of C++QED with
+`-DCPPQED_FRAMEWORK_BENCHMARKS=ON`; `report.py` makes the tables.
+
+```bash
+cmake -B build -DCMAKE_BUILD_TYPE=Release -DCPPQED_FRAMEWORK_BENCHMARKS=ON && cmake --build build --target frameworkBenchmarks
+# C++QED and the reference driver alone, at the smallest sizes: a few minutes
+python3 benchmarks/frameworks/run.py /tmp/smoke --build build --suite smoke
+python3 benchmarks/frameworks/report.py /tmp/smoke/results.json
+```
+
+The other frameworks are given with `--drivers`, a file that says how each is started. On a benchmark machine
+`session.sh` does all of it: it installs the three frameworks into a directory of its own without root (uv with a
+Python of its own for QuTiP and for Qiskit Dynamics, and Julia; `env/` has the versions), builds, measures, and packs.
+The machine doesn't need the repository, only a bundle:
+
+```bash
+# here: the sources at the commit that is checked out, the dependencies at their pins, and session.sh
+benchmarks/frameworks/bundle.sh build-frameworks-session/cppqed-frameworks-session.tar.gz
+scp build-frameworks-session/cppqed-frameworks-session.tar.gz <machine>:
+
+# there
+tar xzf cppqed-frameworks-session.tar.gz && cd cppqed-frameworks-session
+./session.sh check            # seconds: tools, room, whether the servers of the installs answer; configures the build
+./session.sh start --smoke    # returns at once; installs (half an hour), builds, runs every system at its smallest sizes
+./session.sh status           # as often as you like; in the end it says FINISHED
+# … results-smoke.tar.gz is looked at before the real session is started:
+./session.sh start            # the measurements: a day or more
+```
+
+- The session works detached: it goes on if the connection drops.
+- **The smoke session comes first.** It runs every system at its smallest sizes with every framework and every kind
+  of problem, and its tables show at once what doesn't work: a model that differs, a driver that fails, an average of
+  trajectories that is off.
+- A session that was stopped goes on where it was when it is started again: every unit of work has a file of its
+  own, and is not done again.
+- A framework that cannot be installed is left out, and the session goes on with the others.
+- `session.sh` has the options at its head: the core, the label of the machine, the time limit, a subset of the
+  frameworks or of the systems.
+
+What a session leaves, and packs:
+
+| | |
+|---|---|
+| `results.json` | everything, and what `report.py` reads |
+| `REPORT.md` | the tables |
+| `units/<system>/<size>/…json` | the result of each unit of work: a ladder with the values and the error of each run, a timing, an ensemble of trajectories |
+| `work/…` | the model, the job and the output of each call of a driver |
+| `env/` | what was installed: the packages of the two Python environments, Julia's manifest, the logs of the installs |
+| `build.txt`, `compile-times.txt`, `session.log` | the build of C++QED, the time of compiling each executable, the log |
+
+## The files
+
+| | |
+|---|---|
+| `cases.py` | the systems: parameters, C++QED command lines, models, and the sizes of the suites |
+| `run.py` | a session: models, references, ladders, timings, trajectories |
+| `report.py` | the tables of a session |
+| `cppqed/` | the executables, and `Benchmark.h`, which they share: the kinds of evolution, the timing, the operators written out |
+| `drivers/protocol.py` | what a driver is given and what it returns |
+| `drivers/pyref.py` | the reference driver in plain Python |
+| `drivers/qutip_driver.py`, `quantumoptics_driver.jl`, `qiskit_dynamics_driver.py` | the three frameworks; `matrices.py` has the model as SciPy matrices for the two in Python |
+| `env/` | the versions that `session.sh` installs |
+| `bundle.sh`, `session.sh` | a session on a machine without the repository |
+
+## Not in the suite
+
+- **Hamiltonians that depend on time** in the frame of the model (pulses), which are what Qiskit Dynamics is for.
+- **Several trajectories at once.** Each framework runs its trajectories one after the other on one core.
+- **The ion of the paper's example** (`examples/ca40_cavity_qjmc.cc`): a model of its eight levels has to be written
+  first.
+- **Memory.** Only time is measured.
