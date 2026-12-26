@@ -244,6 +244,20 @@ with the kinetic energy in its exact propagator: the first quadratic spectrum in
    session, and a script that generates the paper's tables from them (#80, #53), against the three
    frameworks of D4. The trajectory cases can start after Phase 1, Master after Phase 2, the picture after
    Phase 3.
+   - **The suite is written (2026-12-26), in `benchmarks/frameworks/`, and no session has run yet.** Its README has
+     the method: the time of a solution at equal *accuracy* (every published comparison found gives the frameworks
+     equal tolerances instead), for the master equation and for trajectories, whose tolerance is calibrated on the
+     evolution between two jumps; seven systems, among them the two time-evolution cases of QuantumOptics.jl's own
+     benchmarks at their parameters; every framework's operators compared with C++QED's, element by element,
+     before anything is timed.
+   - `bench` is off until the new year, so the first sessions are on the cloud machine: `session.sh` installs the
+     three frameworks there, builds, measures and packs. A smoke session comes first, since the three drivers were
+     written without the frameworks at hand.
+   - **D4 needs a look:** Qiskit Dynamics was archived in October 2025 (last release 0.6.0, pinned to qiskit 1.3).
+     It still installs, and is in the suite. Whether the paper compares with a framework that is no longer
+     maintained, or with a maintained one in its place (dynamiqs and QuantumToolbox.jl are the active ones of its
+     kind), is to decide with the first results **[A]**.
+   - Left for later: Hamiltonians that depend on time, the ion of the main text as a benchmark system, memory.
 3. The three example applications of D3, with the scripts for their figures (#99). The ion, which the main
    text presents, has its multilevel system since 2026-12-26 (#101): the number of levels in the type, and
    the driven, decaying and mode-coupled transitions as lists given at run time. `examples/lambda_qjmc.cc`, a

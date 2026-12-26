@@ -65,6 +65,10 @@ tests/            unit/ and physics/ (Catch2, one binary), regression/ (CTest, P
 benchmarks/       picture/: what the interaction picture brings end to end (#91): driver, raw results, tables;
                   bundle.sh and session.sh carry a timing session to a machine without the repository (the
                   cloud machine: András runs it there, detached, and brings results.tar.gz back)
+                  frameworks/: C++QED against QuTiP, QuantumOptics.jl and Qiskit Dynamics at equal accuracy (#80):
+                  the systems (cases.py), their executables (cppqed/, built with CPPQED_FRAMEWORK_BENCHMARKS=ON),
+                  a driver for each framework (drivers/), the session (run.py, report.py), and bundle.sh and
+                  session.sh, which also installs the three frameworks on the machine
 ```
 
 The reference executable is `examples/jc_qjmc.cc`, target `jc_qjmc` (qubit on axis 0,
@@ -327,6 +331,21 @@ quantum-jump trajectories, the master equation and the Schrödinger equation, an
 all three pictures. **The master equation works** (Phase 2): verified against the dense reference, closed
 formulas and ensembles (`tests/physics/testMaster.cc`).
 
+**The benchmarks against other frameworks are written, and not yet run** (#80, 2026-12-26; `benchmarks/frameworks/README.md`
+has the method and the state). The C++QED side, the models and the procedure of a session are tried; the drivers of
+QuTiP, QuantumOptics.jl and Qiskit Dynamics are written from documentation and sources, and their first run is the
+smoke session on the cloud machine. Rules that the suite settled:
+- **Equal accuracy, not equal tolerance.** Each framework runs a ladder of tolerances; the error of a run is measured
+  against a reference, and the time quoted is that of the loosest tolerance that reaches the accuracy. Trajectories
+  have no reference, so their tolerance is calibrated on the evolution between two jumps (`--evol nojump`).
+- **A system exists twice, and the two are compared before anything is timed:** as a C++QED executable, and as a model
+  in `cases.py` (sums of products of local matrices), from which every other framework builds its operators. A new
+  system gets both, and a line in the suites; the drivers have no physics in them, and get none.
+- Each framework in its default configuration and in what its documentation recommends; C++QED in its default
+  pictures and in the Schrödinger picture.
+- Qiskit Dynamics has been unmaintained since October 2025 (last release 0.6.0, repository archived). It is in the
+  suite because D4 has it; whether it stays is András's to decide with the first results.
+
 Known problems:
 - The stepwise QJMC algorithm of v2 is **not ported to v3** (decided 2026-12-19); its path is removed (#58).
   Don't reinstate it. `qjmc::Algorithm` has one value.
@@ -422,6 +441,13 @@ Later or under discussion, so **don't start these unasked**:
 - Findings ledger: new findings get a GitHub issue; cite `#N` in the test name and the
   commit message. `[!mayfail]` marks a test that documents an open issue, and goes when
   the fix lands.
+- `frameworks_models` (CTest, only with `-DCPPQED_FRAMEWORK_BENCHMARKS=ON`; CI has that in the g++-14 Release job):
+  every executable of `benchmarks/frameworks/cppqed` writes out what it applies as matrices (`--dumpOperators`), and
+  these are compared with the model that the other frameworks are given for the same system (`run.py --models-only`,
+  Python alone, half a second). It fails when an element changes its operators or a convention (the sign of a
+  detuning, which level is the upper one, a rate), or when an executable and its model in `cases.py` part ways.
+  The executables use the trajectories' `make` functions directly (`Benchmark.h`): a change to those signatures has
+  to be followed there, which the job that builds them shows.
 
 - `tests/physics/` (in the same binary, tag `[physics]`; #52): physics against analytic results.
   - **In every picture.** The deterministic tests loop over `pictures` (`Physics.h`), the composite ones also
