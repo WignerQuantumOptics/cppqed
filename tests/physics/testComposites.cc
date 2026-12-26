@@ -13,6 +13,8 @@
 #include "ParticleCavity.h"
 #include "Qbit.h"
 
+#include "../../examples/Ca40InCavity.h"
+
 #include <catch2/catch_test_macros.hpp>
 
 #include <functional>
@@ -568,6 +570,60 @@ TEST_CASE("Two modes and a particle that scatters between them, as matrices, in 
 
     CAPTURE(pictureName(pictureM),pictureName(pictureP));
     checkPicture(extents,ha,ex,{ex0.spectrum,ex1.spectrum,exP.spectrum},master.nonHermitian());
+    checkJumps(extents,li,J);
+  }
+}
+
+
+TEST_CASE("⁴⁰Ca⁺ in a trap and a cavity: the ported system is that of v2’s script, as matrices, in every picture — #99", "[physics][composite][multilevel][jaynescummings][picture]")
+{
+  // examples/Ca40InCavity.h against the script Ca40InCavityWithPhonons of v2, typed in here once more in v2’s
+  // conventions, which differ from v3’s in the sign of a drive:
+  //   a pump (i,j,η) of the levels:    H = i(η* σ − η σ†)         with σ = |i⟩⟨j|
+  //   a coupling (i,j,g) to a mode a:  H = i(g* σ a† − g σ† a)
+  //   a decay (i,j,γ):                 J = √(2γ) σ
+  //   a mode:                          H = −δ a†a + i(η a† − η* a),  J = √(2κ) a
+  // With small cutoffs, a complex Rabi frequency and a driven cavity, so that every phase shows
+  ca40::Parameters p;
+  p.phononCutoff=3; p.cavityCutoff=2; p.eta=dcomp{30.,7.}; p.etaC=dcomp{.3,-.2};
+
+  const std::vector<size_t> dims{ca40::levels,p.phononCutoff,p.cavityCutoff};
+  const Extents<3> extents{ca40::levels,p.phononCutoff,p.cavityCutoff};
+  const CMatrix b{onAxis(dims,1,lowering(p.phononCutoff))}, c{onAxis(dims,2,lowering(p.cavityCutoff))};
+  const auto sigma = [&] (size_t i, size_t j) {return onAxis(dims,0,ketBra(ca40::levels,i,j));};
+
+  const double sqrt13=std::sqrt(1./3), sqrt23=std::sqrt(2./3), sqrt12=std::sqrt(1./2), sqrt16=std::sqrt(1./6);
+
+  // the phonon mode has δ = −ω, the cavity mode δ = δ_G − δ_η
+  CMatrix H{p.omegaPhonon*b.adjoint()*b-(p.deltaG-p.deltaEta)*c.adjoint()*c+1i*(p.etaC*c.adjoint()-std::conj(p.etaC)*c)};
+
+  const dcomp gP{-1i*p.phononCouplingFactor*p.eta};
+  for (auto [i,j] : {std::pair{1uz,2uz},std::pair{0uz,3uz}}) { // Pump<1,2>, Pump<0,3>, and the phonon couplings of the same two
+    H+=1i*(std::conj(p.eta)*sigma(i,j)-p.eta*sigma(i,j).adjoint());
+    H+=1i*(std::conj(gP)*sigma(i,j)*b.adjoint()-gP*sigma(i,j).adjoint()*b);
+  }
+  for (auto [i,j,clebsch] : {std::tuple{4uz,2uz,sqrt12},std::tuple{5uz,2uz,sqrt13},std::tuple{6uz,2uz,sqrt16},
+                             std::tuple{5uz,3uz,sqrt16},std::tuple{6uz,3uz,sqrt13},std::tuple{7uz,3uz,sqrt12}})
+    H+=1i*clebsch*p.g*(sigma(i,j)*c.adjoint()-sigma(i,j).adjoint()*c);
+  CHECK(largest(H-H.adjoint())<1e-12);
+
+  std::vector<CMatrix> J;
+  for (auto [i,j,gamma] : {std::tuple{0uz,2uz,sqrt13*p.gammaPS},std::tuple{1uz,2uz,sqrt23*p.gammaPS},std::tuple{0uz,3uz,sqrt23*p.gammaPS},std::tuple{1uz,3uz,sqrt13*p.gammaPS},
+                           std::tuple{4uz,2uz,sqrt12*p.gammaPD},std::tuple{5uz,2uz,sqrt13*p.gammaPD},std::tuple{6uz,2uz,sqrt16*p.gammaPD},
+                           std::tuple{5uz,3uz,sqrt16*p.gammaPD},std::tuple{6uz,3uz,sqrt13*p.gammaPD},std::tuple{7uz,3uz,sqrt12*p.gammaPD}})
+    J.push_back(std::sqrt(2*gamma)*sigma(i,j));
+  J.push_back(std::sqrt(2*p.kappa)*c);
+
+  const MasterEquation master{H,J};
+
+  for (auto [pictureI,pictureP,pictureC] : {std::tuple{Picture::interaction,Picture::interaction,Picture::interaction},
+                                            std::tuple{Picture::unitaryInteraction,Picture::unitaryInteraction,Picture::unitaryInteraction},
+                                            std::tuple{Picture::schrödinger,Picture::schrödinger,Picture::schrödinger},
+                                            std::tuple{Picture::interaction,Picture::schrödinger,Picture::unitaryInteraction},
+                                            std::tuple{Picture::schrödinger,Picture::unitaryInteraction,Picture::interaction}}) {
+    const auto [ha,li,ev,ex,spectra]=ca40::system(p,pictureI,pictureP,pictureC);
+    CAPTURE(pictureName(pictureI),pictureName(pictureP),pictureName(pictureC));
+    checkPicture(extents,ha,ex,{spectra[0],spectra[1],spectra[2]},master.nonHermitian());
     checkJumps(extents,li,J);
   }
 }

@@ -70,6 +70,11 @@ if(Python3_Interpreter_FOUND)
            COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/regression/pictures.py $<TARGET_FILE:particle_cavity_qjmc>
                    --system "--etam 1.5 --kappam 1 --deltam -2 --cutoffm 8 --Unot -2 --modeCav cos --omrecp 0.5 --finp 4 --x0p 0.3 --sigp 0.5 --vClassp -3 --dc 0 --Dt 0.25 --T 4 --epsRel 1e-10 --epsAbs 1e-13 --normTol 1e-10 --precision 12"
                    m:mode p:particle)
+  # ... and for the ion in a trap and a cavity, three subsystems, at small cutoffs (#99)
+  add_test(NAME ca40_cavity_qjmc_pictures
+           COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/regression/pictures.py $<TARGET_FILE:ca40_cavity_qjmc>
+                   --system "--phononCutoff 4 --cavityCutoff 3 --dc 0 --Dt 0.02 --T 0.4 --epsRel 1e-10 --epsAbs 1e-13 --normTol 1e-10 --precision 12"
+                   I:ion P:phonon C:cavity)
 else()
   message(WARNING "Python 3 not found: regression tests disabled")
 endif()
