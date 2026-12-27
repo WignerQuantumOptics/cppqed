@@ -205,6 +205,8 @@ python3 benchmarks/frameworks/run.py /tmp/smoke --build build --suite smoke
 python3 benchmarks/frameworks/report.py /tmp/smoke/results.json
 # only whether the executables and the models are the same systems: half a second (this is the CTest frameworks_models)
 python3 benchmarks/frameworks/run.py --models-only --build build
+# what a session does about the time limit and about failures, with drivers that are made up (the CTest frameworks_session)
+python3 benchmarks/frameworks/test_run.py
 ```
 
 The other frameworks are given with `--drivers`, a file that says how each is started. On a benchmark machine
@@ -265,6 +267,7 @@ What a session leaves, and packs:
 | `cases.py` | the systems: parameters, C++QED command lines, models, and the sizes of the suites |
 | `run.py` | a session: models, references, ladders, timings, trajectories |
 | `report.py` | the tables of a session |
+| `test_run.py` | what `run.py` does about the time limit, failures and restarts, tried with drivers that are made up: a smoke session never gets there |
 | `cppqed/` | the executables, and `Benchmark.h`, which they share: the kinds of evolution, the timing, the operators written out |
 | `drivers/protocol.py` | what a driver is given and what it returns |
 | `drivers/pyref.py` | the reference driver in plain Python |

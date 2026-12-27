@@ -384,8 +384,8 @@ session on the cloud machine. Rules that the suite settled:
   in `run.py`, is recorded as that unit's result (`failed` in the tables) and the next one follows; a value that is
   not a number is an infinite error. A solution over the time limit is not timed again, one over twice the limit is
   stopped, and larger sizes are left out (`> limit`), also untried where the time at the size before, times how much
-  more is evolved, is beyond that point. These paths don't show in a smoke session: `run.py` changes to them get a
-  harness with fake drivers.
+  more is evolved, is beyond that point. These paths don't show in a smoke session: `test_run.py` has them, with
+  drivers that are made up, and a change to them gets its case there.
 - Qiskit Dynamics has been unmaintained since October 2025 (last release 0.6.0, repository archived). It is in the
   suite because D4 has it; whether it stays is András's to decide with the first results.
 
@@ -497,6 +497,9 @@ Later or under discussion, so **don't start these unasked**:
   detuning, which level is the upper one, a rate), or when an executable and its model in `cases.py` part ways.
   The executables use the trajectories' `make` functions directly (`Benchmark.h`): a change to those signatures has
   to be followed there, which the job that builds them shows.
+- `frameworks_session` (CTest, under the same option; `benchmarks/frameworks/test_run.py`, Python alone, seconds): what
+  a session does about the time limit, about failures and when it is started again, with made-up drivers and a
+  made-up C++QED. When it was written, each rule was broken once to see that its case fails: do the same for a new one.
 
 - `tests/physics/` (in the same binary, tag `[physics]`; #52): physics against analytic results.
   - **In every picture.** The deterministic tests loop over `pictures` (`Physics.h`), the composite ones also

@@ -38,5 +38,9 @@ if (BUILD_TESTING)
   if (Python3_Interpreter_FOUND)
     add_test(NAME frameworks_models
              COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/../run.py --models-only --build ${CMAKE_BINARY_DIR})
+    # What a session does about the time limit and about failures, with drivers that are made up: nothing is built for
+    # it and no framework is needed. A smoke session never gets to these parts of run.py
+    add_test(NAME frameworks_session
+             COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/../test_run.py)
   endif ()
 endif ()
