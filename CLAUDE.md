@@ -500,6 +500,8 @@ Later or under discussion, so **don't start these unasked**:
 - `frameworks_session` (CTest, under the same option; `benchmarks/frameworks/test_run.py`, Python alone, seconds): what
   a session does about the time limit, about failures and when it is started again, with made-up drivers and a
   made-up C++QED. When it was written, each rule was broken once to see that its case fails: do the same for a new one.
+  CI runs it once more in the job `session-scripts`, on Ubuntu 22.04 with its Python 3.10: that is what the cloud
+  machine runs a session with, while the laptop and the other jobs have 3.12 (f-strings may hold more there).
 
 - `tests/physics/` (in the same binary, tag `[physics]`; #52): physics against analytic results.
   - **In every picture.** The deterministic tests loop over `pictures` (`Physics.h`), the composite ones also

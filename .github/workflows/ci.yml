@@ -49,6 +49,23 @@ jobs:
           cat smoke.txt
           grep -q '^# OUTRO: ' smoke.txt
 
+  # A session of the framework benchmarks (benchmarks/frameworks) runs with the Python of the machine that it measures
+  # on, which is older than that of the other jobs: Ubuntu 22.04 has 3.10, as the cloud machine does. What a session
+  # does about the time limit and about failures needs nothing built.
+  session-scripts:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: The scripts of a session with the system's Python and bash
+        run: |
+          python3 --version
+          bash --version | head -1
+          bash -n benchmarks/frameworks/session.sh benchmarks/frameworks/bundle.sh
+          python3 -m py_compile benchmarks/frameworks/*.py benchmarks/frameworks/drivers/protocol.py benchmarks/frameworks/drivers/pyref.py
+          python3 benchmarks/frameworks/test_run.py
+
   # The cluster compute nodes have no network: a build from local copies of the fetched
   # sources, fully disconnected, must keep working (see README, Building).
   offline:
