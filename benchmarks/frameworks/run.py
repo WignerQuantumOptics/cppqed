@@ -55,7 +55,10 @@ What is measured, for each system of cases.suite at each of its sizes:
      as its reference, and gets a ladder of its own: this is the one case where the calibration can be checked.
 
 A solution that takes longer than --time-limit ends its ladder: the tighter tolerances are left out, and so are the
-larger sizes of that framework and configuration for that kind of problem.
+larger sizes of that framework and configuration for that kind of problem. A solution that does not end within
+PATIENCE times the limit is stopped. And a size is left out without being tried where that is what would happen: a
+solution evolves more there than at the size before (elements of the density operator or amplitudes, over the time
+of the evolution), and takes about as many times longer, or more where the equation gets stiffer with the size.
 
 The order: the models of every system first; then the problems of all the systems by how much they evolve: the elements
 of the density operator for the master equation, the amplitudes of the state vector times TRAJECTORIES for
@@ -70,6 +73,7 @@ import statistics
 import subprocess
 import sys
 import time
+import traceback
 
 import cases
 
@@ -88,6 +92,8 @@ FEWEST_TRAJECTORIES = 8                  # this many are not run at all
 MOST_TRAJECTORIES = 1024                 # where they are cheap there are more of them, up to this many,
 ENSEMBLE_SECONDS = 120.                  # as long as they take no longer than this together (in a smoke session, a sixth)
 REFERENCE_TOLERANCE = (1e-13, 1e-19)
+PATIENCE = 2                             # a solution that takes this many times the time limit is stopped
+START_PATIENCE = 3600.                   # seconds that a driver has for its first sign of life: a framework may have to compile itself when first loaded
 
 # relative to the relative tolerance, the absolute one is where each framework has it by default
 ATOL_RATIO = {'cppqed': 1e-6, 'qutip': 1e-2, 'quantumoptics': 1e-2, 'qiskit-dynamics': 1e-2, 'pyref': 1e-2}
@@ -138,23 +144,30 @@ def write_json(path, data):
 # ── errors ────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 def normalized(values):
-    """The values of a state that is not normalized: the norm, and the others divided by it."""
-    return [[row[0]] + [v / row[0] for v in row[1:]] for row in values]
+    """The values of a state that is not normalized: the norm, and the others divided by it (not a number where the norm is zero)."""
+    return [[row[0]] + [v / row[0] if row[0] else float('nan') for v in row[1:]] for row in values]
 
 
 def error_of(values, reference, relative_first=False):
     """The largest deviation from the reference after the first instant, each observable on the scale of its largest size if that is above 1.
 
     relative_first: the first column is a norm that decays, and is compared relative to itself.
+    Infinite if the values are not those of the reference in number, or if one of them is not a number.
     """
     if len(values) != len(reference) or any(len(a) != len(b) for a, b in zip(values, reference)):
         return float('inf')
     scales = [max(1., *(abs(row[j]) for row in reference)) for j in range(len(reference[0]))]
     res = 0.
-    for row, ref in zip(values[1:], reference[1:]):
-        for j, (a, b) in enumerate(zip(row, ref)):
-            res = max(res, abs(a - b) / (abs(b) if relative_first and j == 0 else scales[j]))
-    return res if math.isfinite(res) else float('inf')
+    try:
+        for row, ref in zip(values[1:], reference[1:]):
+            for j, (a, b) in enumerate(zip(row, ref)):
+                deviation = abs(a - b) / (abs(b) if relative_first and j == 0 else scales[j])
+                if not deviation < float('inf'):  # also what is not a number, which max() would pass over
+                    return float('inf')
+                res = max(res, deviation)
+    except (TypeError, ZeroDivisionError):
+        return float('inf')
+    return res
 
 
 # ── the session ───────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -175,6 +188,8 @@ class Session:
             if original:
                 self.driver_environment['LD_LIBRARY_PATH'] = original
         self.over = {}  # (framework, configuration, problem, system) -> the size from which on it is left out, and why
+        self.before = {}  # (framework, configuration, problem, system) -> (seconds of a solution, how much it evolved) at the last size
+        self.silent = {}  # framework -> how many times in a row its driver gave no sign of life; at the second it is given up
 
     def path(self, case, *names):
         return os.path.join(self.out, 'units', case.system, str(case.size), *names)
@@ -191,7 +206,11 @@ class Session:
             return read_json(path)
         log(' ', case.name, name)
         start = time.time()
-        result = make()
+        try:
+            result = make()
+        except Exception as e:  # recorded as the result of the unit: what goes wrong with one must not end the session
+            result = {'failure': f'run.py: {type(e).__name__}: {e}', 'traceback': traceback.format_exc()[-3000:]}
+            log('    FAILED:', result['failure'])
         result['wall_seconds'] = time.time() - start
         write_json(path, result)
         return result
@@ -247,7 +266,7 @@ class Session:
                 continue
             seconds, last = [], None
             for _ in range(run.get('repeats', 1)):
-                last = self.cppqed(case, evol, picture, T, INTERVALS, run['rtol'], run['atol'], extra, timeout=4 * self.time_limit)
+                last = self.cppqed(case, evol, picture, T, INTERVALS, run['rtol'], run['atol'], extra, timeout=PATIENCE * self.time_limit)
                 if 'error' in last:
                     break
                 seconds.append(last['seconds'])
@@ -257,7 +276,7 @@ class Session:
             if 'error' in last:
                 result['runs'].append({**entry, 'error': last['error']})
                 if last.get('over_limit'):
-                    over = 4 * self.time_limit
+                    over = PATIENCE * self.time_limit
             else:
                 result['runs'].append({**entry, 'seconds': seconds, 'values': last['values'], 'stats': last['stats']})
         return result
@@ -267,7 +286,7 @@ class Session:
         rows, jumps, seconds = [], [], []
         for seed in run['seeds']:
             one = self.cppqed(case, 'qjmc', picture, T, INTERVALS, run['rtol'], run['atol'],
-                              ['--prngStream', seed, '--normTol', repr(run['norm_tol'])], timeout=4 * self.time_limit)
+                              ['--prngStream', seed, '--normTol', repr(run['norm_tol'])], timeout=PATIENCE * self.time_limit)
             if 'error' in one:
                 return {'rtol': run['rtol'], 'atol': run['atol'], 'error': one['error'], **({'over_limit': True} if one.get('over_limit') else {})}
             rows.append(one['values'])
@@ -289,6 +308,8 @@ class Session:
         that it looks for before every run. So a ladder is one process, which matters where a process compiles
         what it runs (Julia, JAX), and still ends when it has what is needed.
         """
+        if self.silent.get(framework, 0) >= 2:  # an hour was waited for it twice: every further call would be another
+            return {'framework': framework, 'runs': [], 'failure': f'not run: the driver of {framework} gave no sign of life, twice in a row'}
         stem = self.work(case, f'{framework}.{configuration["name"]}.{tag}')
         job = {'model': self.model(case), 'operators': operators, 'problem': problem, 'psi0': psi0,
                'times': [k * (T / intervals) for k in range(intervals + 1)], 'config': configuration, 'runs': runs,
@@ -297,9 +318,9 @@ class Session:
         for left in ('.result.json', '.stop'):
             if os.path.exists(stem + left):
                 os.remove(stem + left)
-        # A driver writes its result again after every run. One that has written nothing for four times the limit of a
+        # A driver writes its result again after every run. One that has written nothing for PATIENCE times the limit of a
         # solution (and the time of starting up) is at a solution that doesn't end, and is stopped
-        patience = 600 + 4 * self.time_limit
+        patience = 600 + PATIENCE * self.time_limit
         started = time.time()
         with open(stem + '.log', 'w') as output:
             process = subprocess.Popen([*self.runner, *self.drivers[framework], stem + '.job.json', stem + '.result.json'],
@@ -311,16 +332,19 @@ class Session:
                     failure = f'exit code {code}' if code else None
                     break
                 except subprocess.TimeoutExpired:
-                    last = os.path.getmtime(stem + '.result.json') if os.path.exists(stem + '.result.json') else started
-                    if time.time() - max(last, started) > patience:
+                    written = os.path.exists(stem + '.result.json')
+                    last = os.path.getmtime(stem + '.result.json') if written else started
+                    if time.time() - max(last, started) > (patience if written else max(patience, START_PATIENCE)):
                         process.kill()
                         process.wait()
-                        failure = f'stopped: no solution within {patience:.0f} s'
+                        failure = (f'stopped: no solution within {patience:.0f} s' if written else
+                                   f'the driver gave no sign of life within {max(patience, START_PATIENCE):.0f} s')
                         break
                     if enough is not None and last != seen and last != started and not os.path.exists(stem + '.stop'):
                         seen = last
                         if enough(read_json(stem + '.result.json')):
                             open(stem + '.stop', 'w').close()
+        self.silent[framework] = 0 if os.path.exists(stem + '.result.json') or not failure or failure.startswith('exit code') else self.silent.get(framework, 0) + 1
         result = read_json(stem + '.result.json') if os.path.exists(stem + '.result.json') else {'framework': framework, 'runs': []}
         if failure or not result.get('finished'):
             with open(stem + '.log') as f:
@@ -350,8 +374,32 @@ class Session:
         """Why a framework is not run at this size, if a smaller one took too long."""
         return self.over.get((framework, configuration['name'], problem, case.system))
 
-    def leave_out_from(self, framework, configuration, problem, case, why):
-        self.over.setdefault((framework, configuration['name'], problem, case.system), f'left out from the size {case.size} on: {why}')
+    def leave_out_from(self, framework, configuration, problem, case, why, failed=False):
+        """From this size on: because of the time that a solution takes, or after a failure, which the tables tell apart by how the text begins.
+
+        `why` may be what a unit of an earlier start of the session said, which has all of this in it already.
+        """
+        if not why.startswith(('left out from', 'not run from')):
+            why = (f'not run from the size {case.size} on, after a failure: ' if failed else f'left out from the size {case.size} on: ') + why
+        self.over.setdefault((framework, configuration['name'], problem, case.system), why)
+
+    def took(self, framework, configuration, problem, case, seconds, amount):
+        """What a solution took at this size, and how much it evolved: remembered for the next size."""
+        self.before[framework, configuration['name'], problem, case.system] = (seconds, amount)
+
+    def foresee(self, framework, configuration, problem, case, amount, allowed):
+        """Leaves this size out, without trying, if a solution would be stopped anyway: at PATIENCE times what is allowed.
+
+        It evolves `amount` here (elements or amplitudes, times the time of the evolution). Where the arithmetic is what
+        takes the time, a solution takes as many times longer than at the size before as it evolves more, and more than
+        that where the equation gets stiffer with the size. Where something else takes the time (the overhead of a
+        step), a solution is far from any limit. So the estimate is a low one; and only what it puts beyond the
+        point of being stopped is left out, the rest is tried.
+        """
+        before = self.before.get((framework, configuration['name'], problem, case.system))
+        if before is not None and before[0] * amount / before[1] > PATIENCE * allowed:
+            self.leave_out_from(framework, configuration, problem, case,
+                                f'at the size before, a solution took {before[0]:.3g} s, and here {amount / before[1]:.3g} times as much is evolved')
 
 
 def ladder_runs(s, framework):
@@ -384,6 +432,8 @@ def ladder(s, framework, run, reference, relative_first, accuracies):
     result = with_errors(run(runs, 'ladder', enough), reference, relative_first)
     if len(result.get('runs', [])) < len(runs) and not result.get('failure') and enough(result):
         result['ended'] = f'two runs in a row are within {within:g}: the tighter tolerances of the ladder are not needed'
+    if any(r['seconds'][-1] > s.time_limit for r in result.get('runs', []) if r.get('seconds')):
+        result['over_limit'] = True  # for the tables: what is not there for this reason
     return result
 
 
@@ -435,6 +485,9 @@ def model_is_right(s, case, framework, configuration):
 def solve_ladder(s, case, framework, configuration, problem, T, tag, reference, psi0=None, relative_first=False):
     """The ladder of a framework for a deterministic problem, each run with its error, and for each accuracy the timing of the tolerance chosen."""
     name = f'{framework}.{configuration["name"]}.{tag}'
+    amount = case.model.dimension ** (2 if problem == 'master' else 1) * T  # what a solution evolves
+    if not os.path.exists(s.path(case, name + '.ladder.json')):
+        s.foresee(framework, configuration, problem, case, amount, s.time_limit)
     if (why := s.left_out(framework, configuration, problem, case)) is not None:
         return s.unit(case, name + '.ladder', lambda: {'framework': framework, 'runs': [], 'left_out': why})
 
@@ -447,13 +500,23 @@ def solve_ladder(s, case, framework, configuration, problem, T, tag, reference, 
     accuracies = ACCURACIES + (TRAJECTORY_ACCURACIES if problem == 'nojump' else [])
     rungs = s.unit(case, name + '.ladder', lambda: ladder(s, framework, run, reference, relative_first, accuracies))
     solved = [r for r in rungs.get('runs', []) if 'values' in r]
-    if not solved or solved[0]['seconds'][-1] > s.time_limit or rungs.get('failure', '').startswith('stopped'):
-        s.leave_out_from(framework, configuration, problem, case, (rungs.get('failure') or 'the loosest tolerance took longer than the limit, or failed')[:200])
+    failure = rungs.get('failure', '')
+    if rungs.get('left_out'):  # a unit of an earlier start of the session
+        s.leave_out_from(framework, configuration, problem, case, rungs['left_out'])
+    elif (failure.startswith('stopped') or (solved and solved[0]['seconds'][-1] > s.time_limit)
+          or (not solved and any('skipped' in r for r in rungs.get('runs', [])))):
+        s.leave_out_from(framework, configuration, problem, case, (failure or 'the loosest tolerance took longer than the limit')[:200])
+    elif not solved:  # nothing was solved, and not for the time it takes
+        error = next((r['error'] for r in rungs.get('runs', []) if isinstance(r.get('error'), str)), 'no solution')
+        s.leave_out_from(framework, configuration, problem, case, (failure or error)[:200], failed=True)
+    if solved:
+        s.took(framework, configuration, problem, case, solved[0]['seconds'][-1], amount)
 
     # The time at each accuracy: the tolerance chosen for it, solved again. The tolerances of all the accuracies are one
     # job, so that a round is one process (which compiles once where a process compiles)
+    # (a solution that took longer than the limit is not solved again: the tables have it as over the limit)
     at = {accuracy: chosen(rungs, accuracy)[1] for accuracy in ACCURACIES}
-    at = {accuracy: run_ for accuracy, run_ in at.items() if run_ is not None}
+    at = {accuracy: run_ for accuracy, run_ in at.items() if run_ is not None and run_['seconds'][-1] <= s.time_limit}
     if not at or framework == 'pyref':  # the reference driver is there for its results: its times mean nothing
         return rungs
     tolerances = {run_['rtol']: run_ for run_ in at.values()}
@@ -558,7 +621,7 @@ def trajectories(s, case, frameworks):
                     if 'seconds' not in pilot:
                         res = {'framework': framework, 'accuracy': accuracy, **pilot}
                         if pilot.get('over_limit') or str(pilot.get('error', '')).startswith('stopped'):  # they did not end
-                            res.update(too_slow=True, left_out='a trajectory takes longer than four times the limit')
+                            res.update(too_slow=True, left_out=f'a trajectory takes longer than {PATIENCE} times the limit')
                         return res
                     each = max(pilot['seconds'][-1] / 2, 1e-9)
                     # at least TRAJECTORIES of them if the time limit allows; more, for the statistics, while they are cheap
@@ -573,9 +636,14 @@ def trajectories(s, case, frameworks):
                     return {'framework': framework, 'accuracy': accuracy, 'tolerance_from': 'the evolution between jumps', **result,
                             'state': machine_state(s.core)}
 
+                # fewer than FEWEST_TRAJECTORIES within the limit, judged from the size before: not tried
+                if accuracy == TRAJECTORY_ACCURACIES[0] and not os.path.exists(s.path(case, f'{name}.trajectories-{accuracy:g}.json')):
+                    s.foresee(framework, configuration, 'trajectories', case, case.model.dimension * T, s.time_limit / FEWEST_TRAJECTORIES)
                 done = s.unit(case, f'{name}.trajectories-{accuracy:g}', ensemble)
-                if done.get('too_slow'):  # also when the unit is read after a restart
+                if done.get('too_slow') or done.get('left_out', '').startswith(('left out from', 'not run from')):  # also when the unit is read after a restart
                     s.leave_out_from(framework, configuration, 'trajectories', case, done['left_out'])
+                if accuracy == TRAJECTORY_ACCURACIES[0] and 'seconds_each_mean' in done:  # the cheaper accuracy: it bounds both
+                    s.took(framework, configuration, 'trajectories', case, done['seconds_each_mean'], case.model.dimension * T)
 
             # the one case where a single trajectory has a reference: a ladder of its own
             if case.closed:
@@ -729,22 +797,36 @@ def main():
     # elements of the density operator, or the amplitudes of the trajectories. What takes long comes last, and a session
     # that is stopped early has every system up to some cost. (The sizes of a system stay in their order, which leaving
     # out the larger ones relies on.)
+    def stage(what, do):
+        """What goes wrong in one stage must not end the session: it is logged, kept in session.json, and the next stage follows."""
+        try:
+            do()
+        except Exception as e:
+            log(f'FAILED: {what}: {type(e).__name__}: {e}\n' + traceback.format_exc())
+            session.setdefault('errors', []).append({'stage': what, 'error': f'{type(e).__name__}: {e}', 'traceback': traceback.format_exc()[-3000:]})
+            write_json(session_file, session)
+
+    def vector_stage(case):
+        if between_jumps(s, case, frameworks) is not None:
+            trajectories(s, case, frameworks)
+
     for system in systems:
         for case in {c.size: c for c in system['vector'] + system['matrix']}.values():
-            check_models(s, case, frameworks)
+            stage(f'the models of {case.name}', lambda: check_models(s, case, frameworks))
     stages = [(case.model.dimension ** 2, 'matrix', system, case) for system in systems for case in system['matrix']]
     stages += [(case.model.dimension * TRAJECTORIES, 'vector', system, case) for system in systems for case in system['vector']]
-    for _, kind, system, case in sorted(stages, key=lambda stage: stage[0]):
+    for _, kind, system, case in sorted(stages, key=lambda x: x[0]):
         if kind == 'matrix':
             log(f"{system['title']}: the master equation, size {case.size}")
-            master_equation(s, case, frameworks)
+            stage(f'the master equation of {case.name}', lambda: master_equation(s, case, frameworks))
         else:
             log(f"{system['title']}: trajectories, size {case.size}")
-            if between_jumps(s, case, frameworks) is not None:
-                trajectories(s, case, frameworks)
+            stage(f'the trajectories of {case.name}', lambda: vector_stage(case))
 
     session['ends'] = session.get('ends', []) + [machine_state(core)]
     write_json(session_file, session)
+    if session.get('errors'):
+        log(f"{len(session['errors'])} stages FAILED in run.py itself (see above, and errors in session.json): the rest is complete")
     log('written', collect(out))
 
 

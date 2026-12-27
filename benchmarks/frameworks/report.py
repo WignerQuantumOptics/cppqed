@@ -11,8 +11,9 @@ trajectory, with how its averages compare; and what a first call costs. run.py d
 In a table of times:
   a time      the median over the processes and repeats of the session; * if they span more than 10% of it
   —           the framework doesn't reach this accuracy with any tolerance of the ladder
-  > limit     a solution took longer than the time limit of the session, here or at a smaller size
-  failed      the framework stopped with an error (the result of the unit has it)
+  > limit     a solution took longer than the time limit of the session, here or at a smaller size, or was bound to,
+              from the time it took at the size before and how much more it evolves here (run.py: foresee)
+  failed      the framework stopped with an error, here or at a smaller size (the result of the unit has it)
   (blank)     not run: the model differs from C++QED's, or the framework doesn't do this kind of problem
 
 Only the standard library is used.
@@ -62,7 +63,10 @@ def timing_cell(units, framework, configuration, problem, accuracy):
     if timing and timing.get('median'):
         spread = (max(timing['seconds']) - min(timing['seconds'])) / timing['median']
         return seconds(timing['median']) + ('*' if spread > .1 else ''), timing['median']
-    if ladder.get('left_out') or ladder.get('failure', '').startswith('stopped') or any('skipped' in r for r in ladder.get('runs', [])):
+    if ladder.get('left_out', '').startswith('not run from'):  # after a failure at a smaller size
+        return 'failed', None
+    if (ladder.get('left_out') or ladder.get('over_limit') or ladder.get('failure', '').startswith('stopped')
+            or any('skipped' in r for r in ladder.get('runs', []))):
         return '> limit', None
     if not any('values' in r for r in ladder.get('runs', [])):
         return 'failed', None
@@ -77,7 +81,8 @@ def closest_table(units, sizes, problem, dimension):
         for size in sizes:
             ladder = units.get(size, {}).get(f'{framework}.{configuration}.{problem}.ladder')
             errors = [r['error'] for r in (ladder or {}).get('runs', []) if 'values' in r]
-            row.append('' if ladder is None else f'{min(errors):.1e}' if errors else 'failed' if not ladder.get('left_out') else '> limit')
+            why = (ladder or {}).get('left_out', '')
+            row.append('' if ladder is None else f'{min(errors):.1e}' if errors else 'failed' if not why or why.startswith('not run from') else '> limit')
         rows.append(row)
     return ('The smallest error on the ladder of each, against the reference: that the frameworks solve the same problem shows here.\n\n'
             + table(['', *[f'{size} ({dimension(size)})' for size in sizes]], rows) + '\n')
@@ -154,7 +159,8 @@ def trajectory_tables(units, sizes, accuracies, dimension):
                 if u is None:
                     t_row.append(''), j_row.append(''), a_row.append('')
                 elif 'seconds_each_mean' not in u:
-                    t_row.append('> limit' if 'takes' in u.get('left_out', '') or 'left out from' in u.get('left_out', '') else '—' if 'left_out' in u else 'failed')
+                    why = u.get('left_out', '')
+                    t_row.append('failed' if why.startswith('not run from') else '> limit' if 'takes' in why or 'left out from' in why else '—' if why else 'failed')
                     j_row.append(''), a_row.append('')
                 else:
                     t_row.append(f"{seconds(u['seconds_each_mean'])} ({u['trajectories']})")
@@ -270,8 +276,12 @@ def main():
                     versions.setdefault(u['framework'], u['versions'])
     for framework, v in sorted(versions.items()):
         print(f"- {framework}: " + ', '.join(f'{k} {x}' for k, x in v.items()))
+    if results.get('errors'):
+        print(f"\n**{len(results['errors'])} stages of the session failed in run.py itself** (`errors` in results.json has them): "
+              + '; '.join(e['stage'] for e in results['errors'][:10]))
     print()
-    print('Times are medians (* where the processes span more than 10%); — the accuracy is not reached; > limit: over the time limit; '
+    print('Times are medians (* where the processes span more than 10%); — the accuracy is not reached; > limit: over the time limit, '
+          'or bound to be, from the time at the size before; '
           'failed: an error; blank: not run. report.py and run.py say how each figure is measured.\n')
 
     for described in results['systems']:

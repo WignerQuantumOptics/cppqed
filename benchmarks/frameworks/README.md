@@ -133,8 +133,11 @@ there a *single trajectory* has a closed formula as its reference, and gets a la
 - **Ten instants of output**, at which every framework evaluates the same observables.
 - Subnormal numbers are flushed to zero in C++QED (#105) and in the QuantumOptics.jl driver, as that package's own
   benchmarks do.
-- **A time limit** for a single solution (half an hour by default). A framework that exceeds it at a size is left out at
-  the larger ones, and the tables say so.
+- **A time limit** for a single solution (half an hour by default). A solution that takes longer is not timed again,
+  one that takes twice as long is stopped, and the framework is left out at the larger sizes: the tables say
+  `> limit`. A size is also left out without being tried where the time at the size before, multiplied by how much
+  more is evolved (the elements of the density operator, or the amplitudes), is already beyond the point of being
+  stopped.
 
 ## The systems
 
@@ -237,6 +240,8 @@ tar xzf cppqed-frameworks-session.tar.gz && cd cppqed-frameworks-session
   tables, as `results-so-far.tar.gz`.
 - A framework that cannot be installed is left out, and the session goes on with the others. So is one that fails:
   its units of work say why (the end of the driver's output; all of it is in `work/`), and the tables say `failed`.
+  Whatever goes wrong with one unit of work, in a driver or in `run.py` itself, is recorded as its result, and the
+  next one follows.
 - A directory is of one bundle. A later bundle (a corrected driver, say) is unpacked elsewhere, and can use what
   the earlier one installed: `ln -s <the earlier directory>/env env` in the new one, before `./session.sh check`.
 - `session.sh` has the options at its head: the core, the label of the machine, the time limit, a subset of the

@@ -306,12 +306,18 @@ status() {
   fi
 }
 
+# The tables of what is measured. If they cannot be made, the results are complete without them, and are packed
+tables() {
+  python3 "$frameworks/report.py" "$1/results.json" > "$1/REPORT.md" 2> "$1/report-errors.log" && rm -f "$1/report-errors.log" \
+    || echo "$(date '+%F %T') the tables could not be made ($1/report-errors.log says why): the results are packed without them"
+}
+
 # What the session that is running, or was run last, has so far: collected, with its tables, and packed
 pack() {
   local out=results; [[ -d $out/units ]] || out=results-smoke
   [[ -d $out/units ]] || die "nothing measured yet"
   python3 "$frameworks/run.py" "$out" --collect > /dev/null
-  python3 "$frameworks/report.py" "$out/results.json" > "$out/REPORT.md"
+  tables "$out"
   cp "$log" "$out/session.log"
   tar -czf results-so-far.tar.gz --exclude='*.state' "$out"
   echo "packed $out as it is now: $root/results-so-far.tar.gz ($(du -h results-so-far.tar.gz | cut -f1))"
@@ -373,7 +379,7 @@ print(",".join(f for f in sys.argv[2].split(",") if f in there))' "$env/drivers.
   python3 "$frameworks/run.py" "$out" --build build --drivers "$env/drivers.json" --suite "$suite" --core "$core" --rounds "$rounds" \
           --label "$label" --commit "$(cat COMMIT)" --time-limit "$limit" \
           ${chosen:+--frameworks "$chosen"} ${only_systems:+--systems "$only_systems"}
-  python3 "$frameworks/report.py" "$out/results.json" > "$out/REPORT.md"
+  tables "$out"
 
   if [[ $suite == full ]]; then
     echo "$(date '+%F %T') the time of compiling each executable"

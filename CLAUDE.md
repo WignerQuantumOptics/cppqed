@@ -380,6 +380,12 @@ session on the cloud machine. Rules that the suite settled:
 - A session measures the problems of all the systems in the order of how much they evolve (the elements of ρ; the
   amplitudes of the trajectories): stopped early, it has every system up to some cost. Times measured on the laptop
   are for trying things out, never for a table.
+- A session runs unattended for days, so nothing may end it: whatever goes wrong with a unit of work, in a driver or
+  in `run.py`, is recorded as that unit's result (`failed` in the tables) and the next one follows; a value that is
+  not a number is an infinite error. A solution over the time limit is not timed again, one over twice the limit is
+  stopped, and larger sizes are left out (`> limit`), also untried where the time at the size before, times how much
+  more is evolved, is beyond that point. These paths don't show in a smoke session: `run.py` changes to them get a
+  harness with fake drivers.
 - Qiskit Dynamics has been unmaintained since October 2025 (last release 0.6.0, repository archived). It is in the
   suite because D4 has it; whether it stays is András's to decide with the first results.
 
