@@ -231,11 +231,14 @@ tar xzf cppqed-frameworks-session.tar.gz && cd cppqed-frameworks-session
   trajectories that is off.
 - A session that was stopped goes on where it was when it is started again: every unit of work has a file of its
   own, and is not done again.
-- The systems are measured in turn at their smallest size, then at the next one, and so on, so what takes long comes
-  last, and a session that is still running has every system up to some size: `./session.sh pack` packs what there
-  is, with its tables, as `results-so-far.tar.gz`.
+- The problems of all the systems are measured in the order of how much they evolve (the elements of the density
+  operator; the amplitudes of the state vector times the number of trajectories), so what takes long comes last, and
+  a session that is still running has every system up to some cost: `./session.sh pack` packs what there is, with its
+  tables, as `results-so-far.tar.gz`.
 - A framework that cannot be installed is left out, and the session goes on with the others. So is one that fails:
   its units of work say why (the end of the driver's output; all of it is in `work/`), and the tables say `failed`.
+- A directory is of one bundle. A later bundle (a corrected driver, say) is unpacked elsewhere, and can use what
+  the earlier one installed: `ln -s <the earlier directory>/env env` in the new one, before `./session.sh check`.
 - `session.sh` has the options at its head: the core, the label of the machine, the time limit, a subset of the
   frameworks or of the systems.
 

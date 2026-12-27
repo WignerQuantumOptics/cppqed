@@ -14,8 +14,8 @@
 #                         connection drops. It installs what is not there yet (about half an hour, 6 GB), builds
 #                         (minutes), measures, and packs.
 #   ./session.sh status   where it is: the end of its log, and whether it has finished. As often as you like.
-#   ./session.sh pack     what a running session has so far, with its tables, as results-so-far.tar.gz: the systems
-#                         are measured in turn from their smallest size up, so a long session can be looked at underway
+#   ./session.sh pack     what a running session has so far, with its tables, as results-so-far.tar.gz: what takes
+#                         long is measured last, so a long session can be looked at underway
 #
 # First a smoke session, then the real one, in the same directory:
 #
@@ -24,12 +24,17 @@
 #                                 and a few with it: every process of Julia compiles what it runs, and there are
 #                                 about two hundred. When status says FINISHED, copy results-smoke.tar.gz back, and
 #                                 wait for it to be looked at.
-#   ./session.sh start            the measurements: days (a single solution may take --time-limit). The systems are
-#                                 measured in turn from their smallest size up, and ./session.sh pack gives what
-#                                 there is so far. When status says FINISHED, copy results.tar.gz back.
+#   ./session.sh start            the measurements: days (a single solution may take --time-limit). What takes long
+#                                 is measured last, and ./session.sh pack gives what there is so far. When status
+#                                 says FINISHED, copy results.tar.gz back.
 #
 # A session that was stopped (the machine restarted, or something failed and was repaired) goes on where it was when
 # it is started again with the same options: what is installed, built or measured is not done again.
+#
+# A directory is of one bundle. A later bundle (a corrected driver, say) is unpacked elsewhere, and can use what an
+# earlier one installed, if that directory stays where it is: in the new directory, before anything else,
+#
+#   ln -s /where/the/earlier/one/is/cppqed-frameworks-session/env env
 #
 #   --core C         the core that every measured process is pinned to (default 10, as in the earlier sessions on the
 #                    16-core cloud machine). Pick one that handles no device interrupts
@@ -184,8 +189,8 @@ install() {
       mkdir -p "$env/uv"
       fetch "$uv_url" "$env/uv.tar.gz" "$UV_SHA256"
       tar -xzf "$env/uv.tar.gz" --strip-components 1 -C "$env/uv"
-      "$env/uv/uv" --version
       "$env/uv/uv" python install "$PYTHON_VERSION"
+      "$env/uv/uv" --version
       ;;
     qutip)
       python_environment qutip 'import qutip; print("QuTiP", qutip.__version__)'

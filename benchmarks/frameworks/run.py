@@ -57,9 +57,10 @@ What is measured, for each system of cases.suite at each of its sizes:
 A solution that takes longer than --time-limit ends its ladder: the tighter tolerances are left out, and so are the
 larger sizes of that framework and configuration for that kind of problem.
 
-The order: the models of every system first; then the systems in turn at their smallest size, at the next one, and so
-on. So a session that is stopped early has every system up to some size, and `run.py OUT --collect` with report.py
-gives its tables at any time.
+The order: the models of every system first; then the problems of all the systems by how much they evolve: the elements
+of the density operator for the master equation, the amplitudes of the state vector times TRAJECTORIES for
+trajectories. So what takes long comes last, a session that is stopped early has every system up to some cost, and
+`run.py OUT --collect` with report.py gives its tables at any time.
 """
 import json
 import math
@@ -724,20 +725,23 @@ def main():
     session['starts'].append(machine_state(core))
     write_json(session_file, session)
 
-    # The models first, of every system. Then the systems in turn at their smallest size, at the next one, and so on:
-    # a session that is stopped early has every system up to some size, and what takes long comes last
+    # The models first, of every system. Then the problems of all the systems in the order of how much they evolve: the
+    # elements of the density operator, or the amplitudes of the trajectories. What takes long comes last, and a session
+    # that is stopped early has every system up to some cost. (The sizes of a system stay in their order, which leaving
+    # out the larger ones relies on.)
     for system in systems:
         for case in {c.size: c for c in system['vector'] + system['matrix']}.values():
             check_models(s, case, frameworks)
-    for rank in range(max(len(system[kind]) for system in systems for kind in ('vector', 'matrix'))):
-        for system in systems:
-            if rank < len(system['matrix']):
-                log(f"{system['title']}: the master equation, size {system['matrix'][rank].size}")
-                master_equation(s, system['matrix'][rank], frameworks)
-            if rank < len(system['vector']):
-                log(f"{system['title']}: trajectories, size {system['vector'][rank].size}")
-                if between_jumps(s, system['vector'][rank], frameworks) is not None:
-                    trajectories(s, system['vector'][rank], frameworks)
+    stages = [(case.model.dimension ** 2, 'matrix', system, case) for system in systems for case in system['matrix']]
+    stages += [(case.model.dimension * TRAJECTORIES, 'vector', system, case) for system in systems for case in system['vector']]
+    for _, kind, system, case in sorted(stages, key=lambda stage: stage[0]):
+        if kind == 'matrix':
+            log(f"{system['title']}: the master equation, size {case.size}")
+            master_equation(s, case, frameworks)
+        else:
+            log(f"{system['title']}: trajectories, size {case.size}")
+            if between_jumps(s, case, frameworks) is not None:
+                trajectories(s, case, frameworks)
 
     session['ends'] = session.get('ends', []) + [machine_state(core)]
     write_json(session_file, session)

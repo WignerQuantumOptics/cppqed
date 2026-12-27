@@ -377,8 +377,9 @@ session on the cloud machine. Rules that the suite settled:
 - A ladder is one process of a framework, and a round of timings another: Julia and JAX compile in every process
   what they run. `run.py` tells a driver to end its ladder (a file that the driver looks for) when two runs in a
   row are within a tenth of the tightest accuracy.
-- A session measures the systems in turn at their smallest size, then at the next: stopped early, it has every
-  system up to some size. Times measured on the laptop are for trying things out, never for a table.
+- A session measures the problems of all the systems in the order of how much they evolve (the elements of ρ; the
+  amplitudes of the trajectories): stopped early, it has every system up to some cost. Times measured on the laptop
+  are for trying things out, never for a table.
 - Qiskit Dynamics has been unmaintained since October 2025 (last release 0.6.0, repository archived). It is in the
   suite because D4 has it; whether it stays is András's to decide with the first results.
 
