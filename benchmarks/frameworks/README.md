@@ -42,9 +42,12 @@ The figure of merit is the **time of a solution at a given accuracy**: 1e-4 and 
 evolution between jumps, 1e-4 and 1e-6 for trajectories. The published comparisons of such frameworks (the
 [benchmarks of QuantumOptics.jl](https://github.com/qojulia/QuantumOptics.jl-benchmarks), those of the
 [QuantumToolbox.jl paper](https://doi.org/10.22331/q-2025-09-29-1866)) give every framework the same tolerances
-instead. That compares the frameworks at accuracies that differ, because the integrators differ: C++QED's
-Cash–Karp 5(4) bounds the largest error of an element, the Dormand–Prince and Verner pairs of the others a root mean
-square over the elements, and QuTiP's default is a multistep method.
+instead, or leave some at their defaults; where the error of a solution is looked at, it is checked or reported,
+and never what the time is quoted at (a survey of 2026-12-29 found no comparison that does that). Equal tolerances
+compare the frameworks at accuracies that differ, because the integrators differ: C++QED's Cash–Karp 5(4) bounds
+the largest error of an element, the Dormand–Prince and Verner pairs of the others a root mean square over the
+elements, and QuTiP's default is a multistep method. In the ODE community the method here is the work-precision
+diagram.
 
 ## The same system in every framework
 
