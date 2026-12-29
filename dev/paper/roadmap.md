@@ -275,11 +275,19 @@ with the kinetic energy in its exact propagator: the first quadratic spectrum in
    - `bench` is off until the new year, so the first sessions are on the cloud machine: `session.sh` installs the
      three frameworks there, builds, measures and packs. A smoke session comes first. On the laptop it passed
      with QuTiP and Qiskit Dynamics (2026-12-26): their operators are C++QED's, and their solutions the
-     reference's, in every system. QuantumOptics.jl was not installed there, so its driver has not run yet.
+     reference's, in every system. On the cloud machine it passed with all three (2026-12-29, 767 units of work,
+     none failed), which was the first run of the QuantumOptics.jl driver. The session that measures is next.
    - **D4 needs a look:** Qiskit Dynamics was archived in October 2025 (last release 0.6.0, pinned to qiskit 1.3).
      It still installs, and is in the suite. Whether the paper compares with a framework that is no longer
      maintained, or with a maintained one in its place (dynamiqs and QuantumToolbox.jl are the active ones of its
      kind), is to decide with the first results **[A]**.
+     - A survey of 2026-12-29 (`reports/Open quantum dynamics framework landscape.md`, untracked) found no stated
+       reason for the archival: IBM ended pulse-level control, Qiskit 2.0 removed `qiskit.pulse`, and the one
+       maintainer pinned Qiskit instead of following it. It found no code that does what C++QED does, and no
+       published comparison that quotes the time at an accuracy reached. Its advice for the set: QuTiP 5,
+       QuantumToolbox.jl, QuantumOptics.jl on its matrix and its lazy path, and dynamiqs in double precision in
+       place of Qiskit Dynamics.
+     - András, 2026-12-29: the suite runs as it is first; the circle of frameworks is extended afterwards.
    - Left for later: Hamiltonians that depend on time, the ion of the main text as a benchmark system, memory.
 3. The three example applications of D3, with the scripts for their figures (#99). The ion, which the main
    text presents, has its multilevel system since 2026-12-26 (#101): the number of levels in the type, and

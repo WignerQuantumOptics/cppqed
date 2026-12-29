@@ -360,12 +360,12 @@ quantum-jump trajectories, the master equation and the Schrödinger equation, an
 all three pictures. **The master equation works** (Phase 2): verified against the dense reference, closed
 formulas and ensembles (`tests/physics/testMaster.cc`).
 
-**The benchmarks against other frameworks are written, and not yet run on a benchmark machine** (#80, 2026-12-26;
-`benchmarks/frameworks/README.md` has the method and the state). A smoke session on the laptop, with QuTiP and Qiskit
-Dynamics installed by `session.sh` under `build-frameworks-session/local/` (András's OK of 2026-12-26 was for these
-two, not for Julia), passed: their operators are C++QED's and their solutions the reference's in every system. The
-QuantumOptics.jl driver is written from documentation and sources, and has never run: its first run is the smoke
-session on the cloud machine. Rules that the suite settled:
+**The benchmarks against other frameworks have passed their smoke session on the cloud machine, and the session that
+measures has not run yet** (#80, 2026-12-29; `benchmarks/frameworks/README.md` has the method and the state). The
+smoke session there ran all three frameworks, 767 units of work, none failed: the operators of each are C++QED's
+and its solutions the reference's in every system. It was the first run of the QuantumOptics.jl driver, which was
+written from documentation and sources: Julia is not installed on the laptop (András's OK of 2026-12-26 was for
+QuTiP and Qiskit Dynamics there, under `build-frameworks-session/local/`). Rules that the suite settled:
 - **Equal accuracy, not equal tolerance.** Each framework runs a ladder of tolerances; the error of a run is measured
   against a reference, and the time quoted is that of the loosest tolerance that reaches the accuracy. Trajectories
   have no reference, so their tolerance is calibrated on the evolution between two jumps (`--evol nojump`).

@@ -5,7 +5,21 @@ them are asked for the same accuracy, and how does that change with the dimensio
 directory has the suite that measures it ([#80](https://github.com/WignerQuantumOptics/cppqed/issues/80)): the
 systems, a driver for each framework, the script that runs a session, and the script that makes the tables.
 
-**State, 2026-12-27.** The suite is written, and no session has been run on a benchmark machine yet.
+**State, 2026-12-29.** The suite has passed its smoke session on the cloud machine, with all three frameworks; the
+session that measures has not run yet.
+- **The smoke session on the cloud machine** (2026-12-29, C++QED at e96ef4bf; every system at its smallest sizes,
+  767 units of work, none failed; an hour and a half, the installs included):
+  - **QuantumOptics.jl 1.2.10** on Julia 1.13.5, which had never run before, in its three configurations: its
+    operators are C++QED's in every system (to 2e-14), the lazy ones too when written out as sparse matrices; its
+    solutions of the master equation and of the evolution between jumps come to the reference within 3e-10 on the
+    short ladders of a smoke session; its trajectories have C++QED's number of jumps and the master equation's
+    averages within the statistical error. What that session installed is in `env/julia`;
+  - QuTiP and Qiskit Dynamics as on the development machine, below.
+  - Two things about the timings there, which the tables of a session don't show (the samples in `results.json`
+    do): the first timed solution of a Julia process is still slower than the following ones (by some 4 ms with
+    sparse operators and some 60 ms with lazy ones, in systems of these sizes), and the times of C++QED for runs
+    of 1 to 100 ms come in two groups about 20% apart, most of them in the slower one, which they don't on the
+    development machine. Neither is understood yet.
 - Tried on the development machine, in smoke sessions (every system at its smallest sizes; no unit of work failed)
   that `session.sh` ran from a bundle, installing QuTiP and Qiskit Dynamics itself:
   - the C++QED executables, and the definition of every system (each agrees with the operators that its executable
@@ -17,12 +31,12 @@ systems, a driver for each framework, the script that runs a session, and the sc
     are the master equation's;
   - the reference driver in plain Python, which agrees with C++QED to 1e-10.
   CI builds the executables and compares their operators with the models (`frameworks_models`).
-- **Not tried: QuantumOptics.jl.** Its driver is written from the documentation and the sources of the version named
-  below, and was then read against those sources call by call; Julia was not installed where it was written. The
-  first smoke session on a benchmark machine is its first run, and that of the installation of Julia.
+- The QuantumOptics.jl driver was written from the documentation and the sources of the version named below, and
+  read against those sources call by call, without Julia at hand: the smoke session on the cloud machine was its
+  first run.
 
-So there are no results here yet: the times of the development machine are not for use. Results will be in
-`results/`, one directory for each session.
+So there are no results here yet: a smoke session is for seeing that everything works, and the times of the
+development machine are not for use. Results will be in `results/`, one directory for each session.
 
 ## What is compared
 
@@ -275,7 +289,7 @@ What a session leaves, and packs:
 | `drivers/protocol.py` | what a driver is given and what it returns |
 | `drivers/pyref.py` | the reference driver in plain Python |
 | `drivers/qutip_driver.py`, `quantumoptics_driver.jl`, `qiskit_dynamics_driver.py` | the three frameworks; `matrices.py` has the model as SciPy matrices for the two in Python |
-| `env/` | what `session.sh` installs: the versions, and for the two Python environments every package of the install that was tried (`*.lock`). Julia's manifest gets there from the first session that installs it |
+| `env/` | what `session.sh` installs: the versions, and every package of the installs that were tried: `*.lock` for the two Python environments, `julia/` (project and manifest) for Julia, from the smoke session on the cloud machine |
 | `bundle.sh`, `session.sh` | a session on a machine without the repository |
 
 ## Not in the suite
