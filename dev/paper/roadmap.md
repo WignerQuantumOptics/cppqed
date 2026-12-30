@@ -268,8 +268,9 @@ with the kinetic energy in its exact propagator: the first quadratic spectrum in
    Phase 3.
    - **The suite is written (2026-12-26), in `benchmarks/frameworks/`, and no session has run yet.** Its README has
      the method: the time of a solution at equal *accuracy* (every published comparison found gives the frameworks
-     equal tolerances instead), for the master equation and for trajectories, whose tolerance is calibrated on the
-     evolution between two jumps; seven systems, among them the two time-evolution cases of QuantumOptics.jl's own
+     equal tolerances instead), for the master equation and for trajectories, whose tolerance is found on single
+     trajectories, each against itself at a tight one (at first on the evolution between two jumps, which was a
+     mistake: below); seven systems, among them the two time-evolution cases of QuantumOptics.jl's own
      benchmarks at their parameters; every framework's operators compared with C++QED's, element by element,
      before anything is timed.
    - `bench` is off until the new year, so the first sessions are on the cloud machine: `session.sh` installs the
@@ -294,6 +295,14 @@ with the kinetic energy in its exact propagator: the first quadratic spectrum in
        absolute tolerance below the relative one: with its default of equal ones its trajectories were wrong at
        loose tolerances); the QuantumToolbox.jl driver is written from the sources and reviewed, and has its
        first run on that machine. Sessions on two machines compare through C++QED, which is in both.
+     - **2026-12-30: the first session is given up, and the suite is to be run from the start, all five
+       frameworks in one session** (András: “create it completely fresh”). Its interim results after a night
+       showed two mistakes of the method. The tolerance of trajectories came from the evolution between two
+       jumps, where C++QED is far more accurate than a whole trajectory of its: it ran at 1e-2 beside the others
+       at 1e-5 or 1e-6, and its averages were off by up to 16 standard errors. It now comes from single
+       trajectories (values and number of jumps against the same trajectory at 1e-9; the median of three). And
+       operators were compared with an absolute tolerance, which refused every model of the Kerr mode at cutoffs
+       from 256 on; it is relative now, and a smoke session compares the models at the largest sizes too.
    - Left for later: Hamiltonians that depend on time, the ion of the main text as a benchmark system, memory.
 3. The three example applications of D3, with the scripts for their figures (#99). The ion, which the main
    text presents, has its multilevel system since 2026-12-26 (#101): the number of levels in the type, and
