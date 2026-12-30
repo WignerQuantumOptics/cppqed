@@ -360,8 +360,8 @@ quantum-jump trajectories, the master equation and the Schrödinger equation, an
 all three pictures. **The master equation works** (Phase 2): verified against the dense reference, closed
 formulas and ensembles (`tests/physics/testMaster.cc`).
 
-**The benchmarks against other frameworks have no results yet: the session that measures all five frameworks is next,
-its smoke session having passed on the cloud machine** (#80, 2026-12-30; `benchmarks/frameworks/README.md` has the
+**The benchmarks against other frameworks have no results yet: the session that measures all five frameworks runs on
+the cloud machine since the evening of 2026-12-30 (C++QED at 6838880a), its smoke session having passed there** (#80, 2026-12-30; `benchmarks/frameworks/README.md` has the
 method and the state). That smoke session: 1640 units of work, none failed; the operators of every framework are
 C++QED's, its solutions the reference's, its single trajectories converge, in every system; the first run of the
 QuantumToolbox.jl driver, which like that of QuantumOptics.jl was written from the sources and reviewed, Julia not
@@ -395,8 +395,10 @@ bold below); András: “create it completely fresh” (2026-12-30). Rules that 
   idle runs its first ten milliseconds or so at 60% of the speed (the clock frequency): C++QED's solutions under
   10 ms took 1.65 times as long in most processes as in the fastest one, and the same trajectory took either 1 or
   1.65 times its time on the laptop. So the executables keep the core busy for 50 ms before they start their clock
-  (`--spin`), and record how much faster the end of that was than its beginning. **The samples of a timing, not
-  only its median, are to be looked at after a smoke session: two groups of them are a second machine state.**
+  (`--spin`), and record how much faster the end of that was than its beginning: up to 1.7 times in two processes
+  of three in the session that measures, where C++QED's samples are now within 2% of each other. **The samples of
+  a timing, not only its median, are to be looked at after a smoke session: two groups of them are a second machine
+  state.**
 - **Where a default cannot give the accuracy asked for, it is not kept, and the README says so:** dynamiqs computes
   in single precision by default and runs in double here; its two tolerances are equal by default, and on a ladder
   an absolute tolerance as loose as the relative one left its trajectories wrong without a word (the norm decays

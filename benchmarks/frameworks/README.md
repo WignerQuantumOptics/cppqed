@@ -6,8 +6,9 @@ the Hilbert space? This
 directory has the suite that measures it ([#80](https://github.com/WignerQuantumOptics/cppqed/issues/80)): the
 systems, a driver for each framework, the script that runs a session, and the script that makes the tables.
 
-**State, 2026-12-30.** There are no results yet, and the suite is to be run from the start: all five frameworks in
-one session. Its smoke session has passed on the cloud machine. A first session, of C++QED against QuTiP, QuantumOptics.jl and Qiskit Dynamics, ran
+**State, 2026-12-30.** There are no results yet. The session that measures all five frameworks is running on the
+cloud machine since the evening of 2026-12-30 (C++QED at 6838880a), after its smoke session passed there; after two
+hours it had 1276 units of work, none failed, every model agreeing at every size. A first session, of C++QED against QuTiP, QuantumOptics.jl and Qiskit Dynamics, ran
 on the cloud machine from 2026-12-29 (C++QED at e96ef4bf). What it had after a night (2032 units of work) showed two
 mistakes of the method, and it was given up for them:
 - **Its times of trajectories were not at equal accuracy.** The tolerance of trajectories was taken from the
@@ -200,7 +201,10 @@ equal accuracy.**
   other frameworks: within 5% at any length). That is what ten milliseconds at 60% of the speed give, and what a core
   does that is at a low clock frequency until it has been under load for a while. It is not so on the development
   machine. So every run of C++QED keeps its core busy for 50 ms before it starts its clock (`--spin` of the
-  executables), and records how much faster the end of that was than its beginning.
+  executables), and records how much faster the end of that was than its beginning. In the session that measures,
+  that was up to 1.7 times in two processes of three (the third found its core at speed); the solutions of C++QED
+  in a timing are now within 2% of each other, as those of the others are, and take what the fastest process took
+  before.
 - **Ten instants of output**, at which every framework evaluates the same observables.
 - Subnormal numbers are flushed to zero in C++QED (#105) and in the QuantumOptics.jl driver, as that package's own
   benchmarks do.
