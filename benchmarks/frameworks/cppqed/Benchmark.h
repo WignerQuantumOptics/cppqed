@@ -17,6 +17,13 @@
  * The time of the evolution is measured here, around the construction of the trajectory and its run, and written
  * after the output as a line `# BENCHMARK: {…}`. The other frameworks are timed the same way: around the call of
  * the solver, without the start of the process and without the construction of the operators.
+ *
+ * One thing is not the same by itself. A solution of another framework is timed in a process that has been busy for
+ * seconds; a run of an executable is a process of its own, and may start on a core that has been idle. Such a core
+ * can be at a low clock frequency, which is raised only after some milliseconds of load (on the cloud machine, a
+ * virtual one, the first ten milliseconds or so ran at 60% of the speed). So with `--spin SECONDS` the core is kept
+ * busy for that long before the clock is started (`warmUpCore`), and the line says how much faster the end of that
+ * was than its beginning.
  */
 #pragma once
 
@@ -51,6 +58,7 @@ using TrajectoryPars = trajectory::Pars<qjmc::Pars<qjmc::Algorithm::integrating,
 struct Pars
 {
   std::string evol, dumpOperators, dumpState, initState;
+  double spin;
 
   /// The option parser keeps the addresses of the members (#50)
   Pars(const Pars&) = delete; Pars& operator=(const Pars&) = delete;
@@ -62,7 +70,8 @@ struct Pars
       _("evol","what is integrated: qjmc (a quantum-jump trajectory), master (the master equation) or nojump (the Schrödinger equation with the non-Hermitian Hamiltonian)","qjmc",evol),
       _("dumpOperators","instead of a run: write the non-Hermitian Hamiltonian, the jump operators and the initial state to this file as matrices","",dumpOperators),
       _("dumpState","qjmc and nojump: write the state at the end of the run to this file, normalized (raw: real and imaginary part of each amplitude as doubles, axis 0 fastest)","",dumpState),
-      _("initState","read the initial state from this file (raw, as --dumpState writes it) instead of the one that the parameters describe","",initState));
+      _("initState","read the initial state from this file (raw, as --dumpState writes it) instead of the one that the parameters describe","",initState),
+      _("spin","seconds for which the core is kept busy before the evolution is timed, so that a core that was idle is at its full clock frequency by then (0: not at all)",0.,spin));
   }
 
 };
@@ -201,6 +210,26 @@ inline void requireSchrödingerPicture(const Pars& pb, std::initializer_list<std
 }
 
 
+/// Keeps the core busy for `seconds`, and returns how much faster the last tenth of that time was than the first
+/**
+ * The work is reading the clock, counted in the first and in the last tenth of the time. On a core that was at its
+ * full clock frequency all along the ratio is 1; where the frequency was raised underway, it is the ratio of the two.
+ */
+inline double warmUpCore(double seconds)
+{
+  using clock=std::chrono::steady_clock;
+  if (!(seconds>0.)) return 1.;
+  const auto start=clock::now();
+  const double window=seconds/10.;
+  size_t first=0, last=0;
+  for (double t=0.; t<seconds; t=std::chrono::duration<double>(clock::now()-start).count()) {
+    if (t<window) ++first;
+    else if (t>=seconds-window) ++last;
+  }
+  return first ? double(last)/double(first) : 1.;
+}
+
+
 /// One of the evolutions of the system that `ha`, `li`, `ev` and `ex` make, from `psi`, or its operators written out
 /**
  * `ex` is the exact propagator in whose picture `ha` is. The time is that of constructing the trajectory and running
@@ -216,6 +245,8 @@ void evolve(const Pars& pb, const auto& ha, const Liouvillian<RANK>& li, const a
     dumpOperators<RANK>(pb.dumpOperators,ha,li,psi);
     return;
   }
+
+  const double spedUp=warmUpCore(pb.spin);
 
   const auto start=std::chrono::steady_clock::now();
 
@@ -236,7 +267,7 @@ void evolve(const Pars& pb, const auto& ha, const Liouvillian<RANK>& li, const a
   else throw std::invalid_argument("--evol "+pb.evol+": the choices are qjmc, master and nojump");
 
   const double seconds=std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();
-  std::cout<<"# BENCHMARK: "<<json::object{{"evol",pb.evol},{"seconds",seconds}}<<std::endl;
+  std::cout<<"# BENCHMARK: "<<json::object{{"evol",pb.evol},{"seconds",seconds},{"spin",pb.spin},{"spedUp",spedUp}}<<std::endl;
 }
 
 } // benchmark

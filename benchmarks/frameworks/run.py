@@ -74,6 +74,12 @@ PATIENCE times the limit is stopped. And a size is left out without being tried 
 solution evolves more there than at the size before (elements of the density operator or amplitudes, over the time
 of the evolution), and takes about as many times longer, or more where the equation gets stiffer with the size.
 
+A run of C++QED is a process of its own, where a solution of another framework is timed in a process that has been
+busy for seconds. On a machine whose idle cores drop to a low clock frequency that makes every short run of C++QED
+slow (the cloud machine: the first ten milliseconds or so at 60% of the speed), so its executables keep the core
+busy for SPIN seconds before they start their clock, and say how much faster the end of that was than its beginning
+(core_sped_up in the stats of a run).
+
 The order: the models of every system first; then the problems of all the systems by how much they evolve: the elements
 of the density operator for the master equation, the amplitudes of the state vector times TRAJECTORIES for
 trajectories. So what takes long comes last, a session that is stopped early has every system up to some cost, and
@@ -109,6 +115,7 @@ REFERENCE_TOLERANCE = (1e-13, 1e-19)
 SMALL_MASTER = 128                       # up to this dimension the reference of the master equation takes seconds
 CALIBRATION_SEEDS = [1, 2, 3]            # the trajectories on which the tolerance of trajectories is found
 TRAJECTORY_REFERENCE = 1e-9              # the relative tolerance at which such a trajectory is its own reference
+SPIN = 0.05                              # seconds for which a C++QED process keeps its core busy before it starts its clock (below)
 PATIENCE = 2                             # a solution that takes this many times the time limit is stopped
 START_PATIENCE = 3600.                   # seconds that a driver has for its first sign of life: a framework may have to compile itself when first loaded
 
@@ -255,7 +262,7 @@ class Session:
         """A run of the executable: the values at the instants of output, its own time of the evolution, and its logs."""
         command = [*self.runner, self.executable(case), *case.args, *case.picture_args(picture), '--evol', evol,
                    '--Dt', repr(T / intervals), '--NDt', str(intervals), '--precision', '17',
-                   '--epsRel', repr(rtol), '--epsAbs', repr(atol), *map(str, extra)]
+                   '--epsRel', repr(rtol), '--epsAbs', repr(atol), '--spin', repr(SPIN), *map(str, extra)]
         try:
             done = subprocess.run(command, capture_output=True, text=True, env=self.environment, timeout=timeout)
         except subprocess.TimeoutExpired:
@@ -267,7 +274,8 @@ class Session:
             if line.startswith('# OUTRO: '):
                 outro = json.loads(line[len('# OUTRO: '):])
             elif line.startswith('# BENCHMARK: '):
-                seconds = json.loads(line[len('# BENCHMARK: '):])['seconds']
+                timed = json.loads(line[len('# BENCHMARK: '):])
+                seconds = timed['seconds']
             elif line.strip() and not line.startswith('#'):
                 row = []
                 for token in line.split()[2:]:  # after the time and the size of the last step
@@ -276,7 +284,8 @@ class Session:
         if outro is None or seconds is None or len(values) != intervals + 1:
             return {'error': f'the output is not that of a whole run ({len(values)} lines of data)'}
         ode = outro['ODE_Engine']
-        stats = {'steps': ode['nSteps'], 'failed_steps': ode['nFailedSteps'], 'evaluations': ode['nDerivsCalls']}
+        stats = {'steps': ode['nSteps'], 'failed_steps': ode['nFailedSteps'], 'evaluations': ode['nDerivsCalls'],
+                 'core_sped_up': timed.get('spedUp')}  # during the spin before the clock was started: 1 on a core that was not idle
         if 'QJMC' in outro:
             stats['jumps'] = len(outro['QJMC']['Jump trajectory'])
             stats['norm_overshoots'] = outro['QJMC']['maxIterOvershot']['times']
@@ -315,7 +324,7 @@ class Session:
 
     def cppqed_trajectories(self, case, picture, T, run):
         """Trajectories with the stream ordinals of the seeds, a process each: their mean, as a driver returns it."""
-        rows, jumps, seconds = [], [], []
+        rows, jumps, seconds, sped_up = [], [], [], []
         for seed in run['seeds']:
             one = self.cppqed(case, 'qjmc', picture, T, INTERVALS, run['rtol'], run['atol'],
                               ['--prngStream', seed, '--normTol', repr(run['norm_tol'])], timeout=PATIENCE * self.time_limit)
@@ -324,12 +333,15 @@ class Session:
             rows.append(one['values'])
             jumps.append(one['stats']['jumps'])
             seconds.append(one['seconds'])
+            if isinstance(one['stats'].get('core_sped_up'), (int, float)):
+                sped_up.append(one['stats']['core_sped_up'])
         n = len(rows)
         mean = [[statistics.fmean(r[k][j] for r in rows) for j in range(len(rows[0][k]))] for k in range(len(rows[0]))]
         sem = [[statistics.stdev(r[k][j] for r in rows) / math.sqrt(n) if n > 1 else 0. for j in range(len(rows[0][k]))] for k in range(len(rows[0]))]
         return {'rtol': run['rtol'], 'atol': run['atol'], 'norm_tol': run['norm_tol'], 'seconds': [sum(seconds)], 'seconds_each': seconds,
                 'values': mean, 'sem': sem, 'trajectories': n, 'jumps': statistics.fmean(jumps),
-                'jumps_sem': statistics.stdev(jumps) / math.sqrt(n) if n > 1 else 0.}
+                'jumps_sem': statistics.stdev(jumps) / math.sqrt(n) if n > 1 else 0.,
+                **({'core_sped_up_median': statistics.median(sped_up), 'core_sped_up_largest': max(sped_up)} if sped_up else {})}
 
     # ── the other frameworks ──────────────────────────────────────────────────────────────────────────────────────────
 

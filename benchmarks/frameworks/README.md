@@ -7,7 +7,7 @@ directory has the suite that measures it ([#80](https://github.com/WignerQuantum
 systems, a driver for each framework, the script that runs a session, and the script that makes the tables.
 
 **State, 2026-12-30.** There are no results yet, and the suite is to be run from the start: all five frameworks in
-one session, a smoke session first. A first session, of C++QED against QuTiP, QuantumOptics.jl and Qiskit Dynamics, ran
+one session. Its smoke session has passed on the cloud machine. A first session, of C++QED against QuTiP, QuantumOptics.jl and Qiskit Dynamics, ran
 on the cloud machine from 2026-12-29 (C++QED at e96ef4bf). What it had after a night (2032 units of work) showed two
 mistakes of the method, and it was given up for them:
 - **Its times of trajectories were not at equal accuracy.** The tolerance of trajectories was taken from the
@@ -23,48 +23,36 @@ Its times of the master equation and of the evolution between jumps were measure
 nothing of it goes into a table: everything is measured again, in one session.
 
 What has been tried, and where:
-- **The smoke session on the cloud machine** (2026-12-29, C++QED at e96ef4bf; every system at its smallest sizes,
-  767 units of work, none failed; an hour and a half, the installs included):
-  - **QuantumOptics.jl 1.2.10** on Julia 1.13.5, which had never run before, in its three configurations: its
-    operators are C++QED's in every system (to 2e-14), the lazy ones too when written out as sparse matrices; its
-    solutions of the master equation and of the evolution between jumps come to the reference within 3e-10 on the
-    short ladders of a smoke session; its trajectories have C++QED's number of jumps and the master equation's
-    averages within the statistical error. What that session installed is in `env/julia`;
-  - QuTiP and Qiskit Dynamics as on the development machine, below.
-  - Two things about the timings there, which the tables of a session don't show (the samples in `results.json`
-    do). The first timed solution of a Julia process was still slower than the following ones (by some 4 ms with
-    sparse operators and some 60 ms with lazy ones, in systems of these sizes): the solution that Julia compiles
-    for had two instants of output, and so never saved between two steps. It has every instant now, but not in
-    the session that is running. And the times of C++QED for runs of 1 to 100 ms come in two groups about 20%
-    apart, most of them in the slower one, which they don't on the development machine: not understood yet.
-- **dynamiqs 0.3.7**, tried on the development machine (2026-12-30; the smoke suite with C++QED and the reference
-  driver, 376 units of work, none failed), in its three configurations: its operators are C++QED's in every system
-  (to 2e-14); its solutions of the master equation and of the evolution between jumps come to the reference
-  within 1e-9; the averages of its trajectories are the master equation's within the statistical error, and so is
-  their number of jumps (with 8192 trajectories: 12.32 ± 0.04 against 12.27 for an atom in a cavity, 27.16 ± 0.09
-  against 27.04 for Jaynes–Cummings). What it took: double precision, and an absolute tolerance below the relative
-  one ("Equal accuracy" has why).
-- **Not tried: QuantumToolbox.jl.** Its driver is written from the sources of 0.52.0, and was read against them by a
-  second reader, who found nothing that would fail; Julia is not installed on the development machine. The
-  QuantumOptics.jl driver has not run either since what the two share moved into `protocol.jl`. The next smoke
-  session is the first run of both, and of the installation of QuantumToolbox.jl.
-- **The tolerance of trajectories from single trajectories**, tried on the development machine (2026-12-30) in smoke
-  sessions with QuTiP, dynamiqs and the reference driver: in every system a trajectory comes to itself at 1e-9 as the
-  tolerance tightens, in every framework, and C++QED's about in proportion to the tolerance.
-- Tried on the development machine, in smoke sessions (every system at its smallest sizes; no unit of work failed)
-  that `session.sh` ran from a bundle, installing QuTiP and Qiskit Dynamics itself:
-  - the C++QED executables, and the definition of every system (each agrees with the operators that its executable
-    applies, element by element, to 1e-14);
-  - **QuTiP** and **Qiskit Dynamics**, each in its five configurations: their operators are C++QED's in every system
-    (to 1e-14), and their solutions of the master equation and of the evolution between jumps come to the reference
-    within 1e-12 (1e-11 for Qiskit Dynamics' SciPy-sparse mode, which rounds its operators to ten decimals). QuTiP's
-    trajectories have C++QED's number of jumps within the statistical error, and with 2000 of them their averages
-    are the master equation's;
-  - the reference driver in plain Python, which agrees with C++QED to 1e-10.
-  CI builds the executables and compares their operators with the models (`frameworks_models`).
-- The QuantumOptics.jl driver was written from the documentation and the sources of the version named below, and
-  read against those sources call by call, without Julia at hand: the smoke session on the cloud machine was its
-  first run.
+- **The smoke session on the cloud machine with all five frameworks** (2026-12-30, C++QED at 96beb425; every system
+  at its smallest sizes and, for the models, at the largest that are compared; 1640 units of work, none failed; five
+  and a half hours, the installs included):
+  - the operators of every framework are C++QED's in every system, to 4e-16 of the largest element, the lazy ones
+    of QuantumOptics.jl too when written out as sparse matrices;
+  - the solutions of the master equation and of the evolution between jumps come to the reference within 3e-9 on
+    the short ladders of a smoke session, in every framework and configuration;
+  - single trajectories come to themselves at 1e-9 as the tolerance tightens, in all of 378 ladders. At a tolerance
+    of 1e-6 the median error is 8e-7 for C++QED, 5e-7 for dynamiqs, 4e-7 for QuantumOptics.jl, 2e-7 for QuTiP and
+    6e-8 for QuantumToolbox.jl: so C++QED runs its trajectories at a tolerance a little tighter than the others,
+    where the first session had it four decades looser;
+  - the averages of 240 ensembles are those of the master equation, or of C++QED's trajectories, within the
+    statistical error: the median deviation is 0.14 standard errors, and the largest of a framework 4.0 (dynamiqs
+    for a qubit in a cavity, which with eight times the trajectories is within the error: below);
+  - **QuantumToolbox.jl 0.52.0** had never run before, and its driver was written from the sources of the package
+    without Julia at hand, as that of QuantumOptics.jl had been: both work as written. What the session installed
+    for them is in `env/julia` and `env/julia-quantumtoolbox`, and a later session installs exactly that.
+  - Two things about the timings there, which the tables of a session don't show (the samples in `results.json` do).
+    The first timed solution of a Julia process is some 4 ms slower than the following ones, for either package and
+    every kind of problem. A timing is the median of fifteen solutions in three processes where a solution is
+    short enough for that to matter, so it does not see these. And a short run of C++QED was slow in most of its
+    processes: "What is timed" has what that was taken to be, and what is done about it.
+- On the development machine, in smoke sessions that `session.sh` ran from a bundle, with QuTiP, Qiskit Dynamics and
+  dynamiqs (Julia is not installed there): the same as above for these three, with the same figures. For dynamiqs
+  also the number of jumps with 8192 trajectories: 12.32 ± 0.04 against 12.27 from the master equation for an atom
+  in a cavity, 27.16 ± 0.09 against 27.04 for Jaynes–Cummings. What dynamiqs took: double precision, and an absolute
+  tolerance below the relative one ("Equal accuracy" has why).
+- The reference driver in plain Python agrees with C++QED to 1e-10.
+- CI builds the executables and compares their operators with the models (`frameworks_models`), and runs what a
+  session does about limits and failures with made-up drivers (`frameworks_session`).
 
 So there are no results here yet: a smoke session is for seeing that everything works, and the times of the
 development machine are not for use. Results will be in `results/`, one directory for each session.
@@ -205,6 +193,14 @@ equal accuracy.**
   dynamiqs compiles for the number of trajectories as well, so an ensemble is solved once before it is timed.
 - **One core, one thread.** Every measured process is pinned to the same core, and the thread pools of BLAS, Julia
   and JAX are set to one thread.
+- **A core that is at speed.** A solution of another framework is timed in a process that has been busy for seconds;
+  a run of C++QED is a process of its own, on a core that was idle a moment before. On the cloud machine such a
+  process is slow at first: in the smoke session of 2026-12-30 a solution of C++QED under 10 ms took 1.65 times as
+  long in most processes as in the fastest one, one of 40 ms about a tenth longer, and one over a second 1% (the
+  other frameworks: within 5% at any length). That is what ten milliseconds at 60% of the speed give, and what a core
+  does that is at a low clock frequency until it has been under load for a while. It is not so on the development
+  machine. So every run of C++QED keeps its core busy for 50 ms before it starts its clock (`--spin` of the
+  executables), and records how much faster the end of that was than its beginning.
 - **Ten instants of output**, at which every framework evaluates the same observables.
 - Subnormal numbers are flushed to zero in C++QED (#105) and in the QuantumOptics.jl driver, as that package's own
   benchmarks do.
