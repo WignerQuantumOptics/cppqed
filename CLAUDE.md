@@ -360,15 +360,30 @@ quantum-jump trajectories, the master equation and the Schrödinger equation, an
 all three pictures. **The master equation works** (Phase 2): verified against the dense reference, closed
 formulas and ensembles (`tests/physics/testMaster.cc`).
 
-**The benchmarks against other frameworks have passed their smoke session on the cloud machine, and the session that
-measures has not run yet** (#80, 2026-12-29; `benchmarks/frameworks/README.md` has the method and the state). The
-smoke session there ran all three frameworks, 767 units of work, none failed: the operators of each are C++QED's
-and its solutions the reference's in every system. It was the first run of the QuantumOptics.jl driver, which was
-written from documentation and sources: Julia is not installed on the laptop (András's OK of 2026-12-26 was for
-QuTiP and Qiskit Dynamics there, under `build-frameworks-session/local/`). Rules that the suite settled:
+**The benchmarks against other frameworks have no results yet: the suite is to be run from the start, with all five
+frameworks in one session, a smoke session first** (#80, 2026-12-30; `benchmarks/frameworks/README.md` has the method
+and the state). A first session (QuTiP, QuantumOptics.jl, Qiskit Dynamics; from 2026-12-29) was given up after a
+night for two mistakes of the method, which its interim results showed (the two rules in bold below); András:
+“create it completely fresh” (2026-12-30). Its smoke session had passed: 767 units of work, none failed, the first
+run of the QuantumOptics.jl driver, which was written from documentation and sources. Julia is not installed on the
+laptop (András's OKs were for QuTiP, Qiskit Dynamics and dynamiqs there, under `build-frameworks-session/local/`), so
+the QuantumToolbox.jl driver has never run. Rules that the suite settled:
 - **Equal accuracy, not equal tolerance.** Each framework runs a ladder of tolerances; the error of a run is measured
-  against a reference, and the time quoted is that of the loosest tolerance that reaches the accuracy. Trajectories
-  have no reference, so their tolerance is calibrated on the evolution between two jumps (`--evol nojump`).
+  against a reference, and the time quoted is that of the loosest tolerance that reaches the accuracy.
+- **The reference of a trajectory is the same trajectory at a tight tolerance** (same seed, same framework): the
+  tolerance for an accuracy is the median of what three such trajectories need. Not the evolution between two jumps
+  (`--evol nojump`), which was the calibration at first: C++QED is far more accurate than asked between jumps, and
+  accurate to the tolerance in the steps that look for the instant of a jump, so it got 1e-2 where the others got
+  1e-6, and trajectories that were off by 16 standard errors (the session of 2026-12-29). **A calibration on
+  something easier than what is timed flatters whoever is more accurate than asked on the easy part: calibrate on
+  the thing itself.**
+- **The number of jumps of such a trajectory is compared like a value.** A jump leaves a coherent state as it was, so
+  in a damped mode the values say nothing about the instants of the jumps: C++QED in the Schrödinger picture, with
+  `--normTol` and the tolerance at 1e-2, had every value within 1e-4 and four jumps in 293 too many (it takes the
+  jump as soon as the norm is within `--normTol` of the threshold, which is early more often than late).
+- Operators are compared with a tolerance relative to their largest element: an absolute one refused the Kerr mode
+  at cutoffs from 256 on in that session (elements of 5e5, rounding of 6e-11). A smoke session now compares the models
+  at the largest sizes too. **What only large sizes show has to be tried before the long run, by some cheap means.**
 - **A system exists twice, and the two are compared before anything is timed:** as a C++QED executable, and as a model
   in `cases.py` (sums of products of local matrices), from which every other framework builds its operators. A new
   system gets both, and a line in the suites; the drivers have no physics in them, and get none.

@@ -13,6 +13,7 @@ A change to how run.py treats the time limit, a failure or a restart gets its ca
 """
 import contextlib
 import io
+import math
 import os
 import sys
 import tempfile
@@ -52,11 +53,10 @@ def made_up_driver(calls, seconds=lambda case, problem: .01, respond=None):
         if respond is not None and (answer := respond(case, configuration, problem, runs, tag)) is not None:
             return answer
         took = seconds(case, problem)
-        if problem == 'trajectories':
-            one = runs[0]
-            n = len(one['seeds'])
-            return {'framework': framework, 'finished': True, 'runs': [{'rtol': one['rtol'], 'atol': one['atol'], 'seconds': [took * n], 'trajectories': n,
-                                                                       'values': REFERENCE, 'sem': REFERENCE, 'jumps': 1., 'jumps_sem': .1}]}
+        if problem == 'trajectories':  # a ladder of single trajectories, or an ensemble
+            return {'framework': framework, 'finished': True, 'runs': [
+                {'rtol': one['rtol'], 'atol': one['atol'], 'seconds': [took * len(one['seeds'])], 'trajectories': len(one['seeds']),
+                 'values': REFERENCE, 'sem': REFERENCE, 'jumps': 1., 'jumps_sem': .1} for one in runs]}
         some = runs[:3] if tag.endswith('ladder') else runs  # as if run.py had ended the ladder
         return {'framework': framework, 'finished': True, 'seconds_first_call': .1,
                 'runs': [{'rtol': r['rtol'], 'atol': r['atol'], 'seconds': [took] * r.get('repeats', 1),
@@ -225,12 +225,14 @@ def trajectories_that_do_not_end():
                     quietly(run.trajectories, s, case, ['cppqed', 'qutip'])
 
         all_sizes(s)
-        assert [c for c in calls if c[3] == 'trajectories'] == [(small.size, 'qutip', 'vern7', 'trajectories', 'trajectories-0.0001-2')], calls
+        # the first trajectory of a framework is the one that its tolerance is found on, at the reference tolerance
+        assert [c for c in calls if c[3] == 'trajectories'] == [(small.size, 'qutip', 'vern7', 'trajectories', 'calibration-1')], calls
         assert asked == [small.size], 'C++QED: one trajectory that did not end, and no more'
         units = units_of(out, 'jaynes-cummings')
         for name in ('cppqed.default', 'qutip.vern7'):
-            assert units[str(small.size)][f'{name}.trajectories-0.0001'].get('too_slow')
-            for size, accuracy in ((small.size, '1e-06'), (large.size, '0.0001'), (large.size, '1e-06')):
+            assert units[str(small.size)][f'{name}.calibration-1.ladder'].get('too_slow'), units[str(small.size)][f'{name}.calibration-1.ladder']
+            assert f'{name}.calibration-2.ladder' not in units[str(small.size)], 'the other trajectories are not tried'
+            for size, accuracy in ((small.size, '0.0001'), (small.size, '1e-06'), (large.size, '0.0001'), (large.size, '1e-06')):
                 assert units[str(size)][f'{name}.trajectories-{accuracy}']['left_out'].startswith(f'left out from the size {small.size} on'), (name, size)
         table = report.trajectory_tables(units, report.sizes_of(units), [1e-4, 1e-6], lambda size: '?')
         assert table.count('> limit') == 8 and 'failed' not in table, table
@@ -239,6 +241,68 @@ def trajectories_that_do_not_end():
         cppqed = s2.cppqed
         all_sizes(s2)
         assert (len(calls), len(asked)) == before and set(s2.over) == set(s.over), 'started again: nothing is run again'
+
+
+def the_tolerance_of_trajectories():
+    """Trajectories get the tolerance that single trajectories need, each against itself at a tight one: not what the evolution between jumps would say."""
+    case = FULL['jaynes-cummings']['vector'][0]
+    with tempfile.TemporaryDirectory() as out, only('cppqed', 'default'):
+        s = session(out, [])
+        asked = []
+
+        def cppqed(case, evol, picture, T, intervals, rtol, atol, extra=(), timeout=None):
+            extra = list(extra)
+            seed = extra[extra.index('--prngStream') + 1] if '--prngStream' in extra else None
+            asked.append((evol, rtol, seed, extra[extra.index('--normTol') + 1] if '--normTol' in extra else None))
+            if '--dumpState' in extra:
+                open(extra[extra.index('--dumpState') + 1], 'w').close()
+            if evol == 'nojump':  # between jumps this integrator is far more accurate than asked, at any tolerance
+                return {'seconds': .01, 'values': DECAYING, 'stats': {}}
+            # a trajectory is as accurate as it is asked to be; the second of the three parts ways with its reference at 1e-3 and looser
+            off = 1. if seed == 2 and rtol > 5e-4 else rtol
+            return {'seconds': .01, 'values': [[0., 1. + off]] * (intervals + 1), 'stats': {'jumps': 4}}
+
+        s.cppqed = cppqed
+        quietly(run.between_jumps, s, case, ['cppqed'])
+        quietly(run.trajectories, s, case, ['cppqed'])
+        units = units_of(out, 'jaynes-cummings')[str(case.size)]
+        # between jumps the loosest tolerance has both accuracies
+        assert run.chosen(units['cppqed.default.nojump.ladder'], 1e-7)[1]['rtol'] == run.LADDER[0]
+        # single trajectories do not: each needs the tolerance of the accuracy, and the instant of a jump is looked for to it
+        for seed in run.CALIBRATION_SEEDS:
+            ladder = units[f'cppqed.default.calibration-{seed}.ladder']
+            assert ladder['reference_run']['rtol'] == run.TRAJECTORY_REFERENCE and len(ladder['runs']) < len(run.LADDER), 'the reference first; and the ladder ends'
+            needed = [run.chosen(ladder, accuracy)[1]['rtol'] for accuracy in run.TRAJECTORY_ACCURACIES]
+            assert all(abs(rtol / accuracy - 1) < 1e-9 for rtol, accuracy in zip(needed, run.TRAJECTORY_ACCURACIES)), (seed, needed)
+        assert all(norm_tol == repr(rtol) for evol, rtol, seed, norm_tol in asked if evol == 'qjmc' and seed is not None), asked
+        for accuracy in run.TRAJECTORY_ACCURACIES:
+            ensemble = units[f'cppqed.default.trajectories-{accuracy:g}']
+            assert abs(ensemble['rtol'] / accuracy - 1) < 1e-9 and ensemble['norm_tol'] == ensemble['rtol'], ensemble
+        table = report.calibration_tables({str(case.size): units}, [str(case.size)], run.TRAJECTORY_ACCURACIES, lambda size: '?')
+        assert '| cppqed (default) | 1e-04 |' in table and '| cppqed (default) | 1e-06 |' in table, table
+
+    # The jumps are part of a trajectory. Where a jump leaves the state as it was, the values are right at any tolerance,
+    # and the number of the jumps is what shows that their instants are not: here one too many down to 5e-5.
+    with tempfile.TemporaryDirectory() as out, only('cppqed', 'default'):
+        s = session(out, [])
+
+        def coherent(case, evol, picture, T, intervals, rtol, atol, extra=(), timeout=None):
+            return {'seconds': .01, 'values': [[0., 1. + 1e-3 * rtol]] * (intervals + 1), 'stats': {'jumps': 40 + (rtol > 5e-5)}}
+
+        s.cppqed = coherent
+        quietly(run.trajectories, s, case, ['cppqed'])
+        units = units_of(out, 'jaynes-cummings')[str(case.size)]
+        ladder = units['cppqed.default.calibration-1.ladder']
+        assert all(r['error_of_the_values'] < 1e-4 for r in ladder['runs']) and ladder['runs'][0]['error_of_the_jumps'] == 1 / 40, ladder['runs'][0]
+        for accuracy in run.TRAJECTORY_ACCURACIES:
+            rtol = units[f'cppqed.default.trajectories-{accuracy:g}']['rtol']
+            assert 5e-5 / math.sqrt(10) < rtol <= 5e-5, ('the loosest tolerance with the jumps of the reference, for either accuracy', rtol)
+
+    # the median: a trajectory that never comes near its reference decides nothing, two of three do
+    near = lambda errors: {'runs': [{'rtol': 10. ** -k, 'values': [], 'error': e} for k, e in enumerate(errors, 2)]}
+    assert run.tolerance_of_trajectories([near([1e-3, 1e-5]), near([1., 1.]), near([1e-5, 1e-6])], 1e-4)['rtol'] == 1e-3
+    assert run.tolerance_of_trajectories([near([1., 1.]), near([1., 1.]), near([1e-5, 1e-6])], 1e-4) is None
+    assert run.tolerance_of_trajectories([], 1e-4) is None
 
 
 def failures():
@@ -315,13 +379,17 @@ def a_whole_session():
             with contextlib.redirect_stdout(log):
                 run.main()
             results = run.read_json(os.path.join(out, 'results.json'))
-            # the operators of an executable that is not there cannot be compared: one stage for each size, each recorded
-            assert len(results['errors']) == 3 and all(e['stage'].startswith('the models of') and 'traceback' in e for e in results['errors']), results['errors']
-            assert 'FAILED: the models of kerr-16' in log.getvalue() and '3 stages FAILED' in log.getvalue()
+            # the operators of an executable that is not there cannot be compared: one stage for each size, each recorded;
+            # a smoke session also compares at the largest size at which the full suite does
+            stages = [e['stage'] for e in results['errors']]
+            assert len(stages) == 5 and all(e['stage'].startswith('the models of') and 'traceback' in e for e in results['errors']), stages
+            assert sum('the largest that are compared' in stage for stage in stages) == 2 and any('kerr-1024' in stage for stage in stages), stages
+            assert 'FAILED: the models of kerr-16' in log.getvalue() and '5 stages FAILED' in log.getvalue()
             # and the rest was done: ladders, timings and trajectories of C++QED, ladders of the reference driver
             kerr = results['units']['kerr']['16']
             for name in ('reference.master', 'cppqed.default.master.ladder', 'cppqed.default.master.timings', 'cppqed.Sch.nojump.ladder',
-                         'cppqed.default.trajectories-0.0001', 'pyref.dopri5.master.ladder', 'pyref.dopri5.trajectories-1e-06'):
+                         'cppqed.default.calibration-1.ladder', 'cppqed.default.calibration-3.ladder', 'cppqed.default.trajectories-0.0001',
+                         'pyref.dopri5.master.ladder', 'pyref.dopri5.calibration-2.ladder', 'pyref.dopri5.trajectories-1e-06'):
                 assert name in kerr, (name, sorted(kerr))
             assert 'pyref.dopri5.master.timings' not in kerr, 'the reference driver is not timed'
             assert kerr['cppqed.default.trajectories-0.0001']['trajectories'] == run.MOST_TRAJECTORIES, 'as many as there may be where they are cheap'
@@ -329,7 +397,9 @@ def a_whole_session():
             tables = io.StringIO()
             with contextlib.redirect_stdout(tables):
                 report.main()
-            assert '3 stages of the session failed in run.py itself' in tables.getvalue() and '### The master equation' in tables.getvalue()
+            assert '5 stages of the session failed in run.py itself' in tables.getvalue() and '### The master equation' in tables.getvalue()
+            for part in ('### The evolution between jumps', '### Quantum-jump trajectories', 'The tolerance at which a single trajectory is within'):
+                assert part in tables.getvalue(), part
             # started again with the same command, it does nothing again but the stages that failed
             sys.argv = ['run.py', out, '--build', '/nowhere', '--suite', 'smoke', '--systems', 'kerr,jaynes-cummings', '--frameworks', 'cppqed,pyref',
                         '--rounds', '1', '--commit', 'made-up', '--label', 'test']
@@ -337,14 +407,34 @@ def a_whole_session():
             with contextlib.redirect_stdout(io.StringIO()):
                 run.main()
             assert len(calls) == before, 'no driver is started again'
+
+        # only the trajectories, as when that part of a session is measured again: no master equation, no evolution between
+        # jumps; but the reference of the master equation at this small size, which the averages are compared with
+        with tempfile.TemporaryDirectory() as out:
+            sys.argv = ['run.py', out, '--build', '/nowhere', '--suite', 'smoke', '--systems', 'kerr', '--frameworks', 'cppqed,pyref',
+                        '--problems', 'trajectories', '--rounds', '1', '--commit', 'made-up', '--label', 'test']
+            with contextlib.redirect_stdout(io.StringIO()):
+                run.main()
+            kerr = run.read_json(os.path.join(out, 'results.json'))['units']['kerr']['16']
+            kinds = {name.split('.', 2)[-1].split('-')[0] for name in kerr if name.split('.')[0] in ('cppqed', 'pyref')}
+            assert kinds == {'calibration', 'trajectories'} and 'reference.master' in kerr and 'reference.nojump' not in kerr, sorted(kerr)
+            # and the tables have what was measured, and no heading over what was not
+            sys.argv = ['report.py', os.path.join(out, 'results.json')]
+            tables = io.StringIO()
+            with contextlib.redirect_stdout(tables):
+                report.main()
+            for part in ('### Quantum-jump trajectories', 'The tolerance at which a single trajectory is within', 'the time of a trajectory', '(master)'):
+                assert part in tables.getvalue(), part
+            for part in ('### The master equation', '### The evolution between jumps'):
+                assert part not in tables.getvalue(), part
     finally:
         run.Session.cppqed, run.Session.driver, sys.argv = cppqed, driver, argv
 
 
 def main():
     failed = 0
-    for case in (errors, choice, a_ladder_ends, a_size_that_cannot_be_done, trajectories_that_cannot_be_done, trajectories_that_do_not_end,
-                 failures, a_silent_driver, a_whole_session):
+    for case in (errors, choice, a_ladder_ends, a_size_that_cannot_be_done, the_tolerance_of_trajectories, trajectories_that_cannot_be_done,
+                 trajectories_that_do_not_end, failures, a_silent_driver, a_whole_session):
         try:
             case()
             print(f'as expected: {case.__doc__.splitlines()[0]}')

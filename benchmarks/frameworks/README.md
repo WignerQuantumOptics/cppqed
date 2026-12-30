@@ -6,10 +6,23 @@ the Hilbert space? This
 directory has the suite that measures it ([#80](https://github.com/WignerQuantumOptics/cppqed/issues/80)): the
 systems, a driver for each framework, the script that runs a session, and the script that makes the tables.
 
-**State, 2026-12-30.** The session that measures C++QED against QuTiP, QuantumOptics.jl and Qiskit Dynamics is
-running on the cloud machine since 2026-12-29 (C++QED at e96ef4bf), after its smoke session passed there. dynamiqs
-and QuantumToolbox.jl were added after it had started: they get a session of their own on a second machine of the
-same kind, with C++QED beside them.
+**State, 2026-12-30.** There are no results yet, and the suite is to be run from the start: all five frameworks in
+one session, a smoke session first. A first session, of C++QED against QuTiP, QuantumOptics.jl and Qiskit Dynamics, ran
+on the cloud machine from 2026-12-29 (C++QED at e96ef4bf). What it had after a night (2032 units of work) showed two
+mistakes of the method, and it was given up for them:
+- **Its times of trajectories were not at equal accuracy.** The tolerance of trajectories was taken from the
+  evolution between two jumps, where C++QED is far more accurate than a whole trajectory of its: for the tighter
+  accuracy it ran at a tolerance of 1e-2 beside the others at 1e-5 or 1e-6. The tolerance is now found on single
+  trajectories ("Equal accuracy" has both, with the figures).
+- **The Kerr mode had C++QED alone at cutoffs of 256, 512 and 1024.** Operators were compared with an absolute
+  tolerance, and a Kerr term at a cutoff of 1024 has elements of 5e5, whose rounding is 6e-11: the models of all
+  three frameworks were refused there, though they agree to 1e-16 of the largest element. The tolerance is relative
+  now, and a smoke session compares the models at the largest sizes too.
+
+Its times of the master equation and of the evolution between jumps were measured as they are now. All the same,
+nothing of it goes into a table: everything is measured again, in one session.
+
+What has been tried, and where:
 - **The smoke session on the cloud machine** (2026-12-29, C++QED at e96ef4bf; every system at its smallest sizes,
   767 units of work, none failed; an hour and a half, the installs included):
   - **QuantumOptics.jl 1.2.10** on Julia 1.13.5, which had never run before, in its three configurations: its
@@ -33,8 +46,11 @@ same kind, with C++QED beside them.
   one ("Equal accuracy" has why).
 - **Not tried: QuantumToolbox.jl.** Its driver is written from the sources of 0.52.0, and was read against them by a
   second reader, who found nothing that would fail; Julia is not installed on the development machine. The
-  QuantumOptics.jl driver has not run either since what the two share moved into `protocol.jl`. The smoke session
-  on the second machine is the first run of both, and of the installation of QuantumToolbox.jl.
+  QuantumOptics.jl driver has not run either since what the two share moved into `protocol.jl`. The next smoke
+  session is the first run of both, and of the installation of QuantumToolbox.jl.
+- **The tolerance of trajectories from single trajectories**, tried on the development machine (2026-12-30) in smoke
+  sessions with QuTiP, dynamiqs and the reference driver: in every system a trajectory comes to itself at 1e-9 as the
+  tolerance tightens, in every framework, and C++QED's about in proportion to the tolerance.
 - Tried on the development machine, in smoke sessions (every system at its smallest sizes; no unit of work failed)
   that `session.sh` ran from a bundle, installing QuTiP and Qiskit Dynamics itself:
   - the C++QED executables, and the definition of every system (each agrees with the operators that its executable
@@ -64,8 +80,7 @@ Three kinds of problems, on a single core:
 | the evolution between two jumps | `Schrödinger` | `SESolver` | `timeevolution.schroedinger` | `sesolve` | `sesolve` | `Solver` |
 
 The third one is the Schrödinger equation with the non-Hermitian Hamiltonian H − (i/2)ΣJ†J. It is what a trajectory
-integrates between two jumps, it is what the tolerances of the trajectories are calibrated on (below), and it is the
-one problem of a state vector that all of them solve.
+integrates between two jumps, and it is the one problem of a state vector that all of them solve.
 
 The figure of merit is the **time of a solution at a given accuracy**: 1e-4 and 1e-7 for the master equation and the
 evolution between jumps, 1e-4 and 1e-6 for trajectories. The published comparisons of such frameworks (the
@@ -96,8 +111,10 @@ the amplitude or of the population are all settled once, in the model.
 That the two forms are the same system is checked, not assumed. With `--dumpOperators` an executable writes out what
 it applies: the matrix that its Hamiltonian adds to dψ/dt, −iH − ½ΣJ†J, each jump operator and the initial state,
 column by column from the images of the basis states. **Every driver compares what it built with these, element by
-element, before anything is timed** (up to a dimension of 1500; the tolerance is 1e-12). A framework whose model
-differs is not timed.
+element, before anything is timed** (up to a dimension of 1500; the tolerance is 1e-12, on the scale of the largest
+element of an operator where that is above 1). A framework whose model differs is not timed. A smoke session
+compares the models also at the largest size at which the session that measures will: large operators have large
+elements, and what that does to a comparison shows only there.
 
 `drivers/pyref.py` is a fifth implementation, in plain Python with nothing but its standard library: the operators
 from the model, a Dormand–Prince integrator, and each of the three problems. It is not one of the frameworks compared,
@@ -130,28 +147,49 @@ So every framework is free to be as accurate as it is at a given setting: what i
 there. A framework that is more accurate than asked at its loosest tolerance (an explicit integrator held back by
 stability is) gets the time of that.
 
-**Trajectories** have no reference to be accurate against: a small difference decides which jump comes next, and two
-frameworks never draw the same random numbers. So the tolerance of a framework is calibrated on the evolution between
-two jumps, which is deterministic:
+**Trajectories.** Two frameworks never draw the same random numbers, so a trajectory of one is no reference for a
+trajectory of another. But with its random numbers given, a trajectory is a function of the tolerances, and converges
+as they tighten: **its own tightest run is its reference.**
 
-1. C++QED runs a trajectory and writes out the state that it reached, and from the number of its jumps the time over
-   which the norm of a state decays about tenfold.
-2. Every framework solves the evolution without jumps from that state over that time, on the ladder, as above. This
-   is the integrator, the Hamiltonian and the stiffness of its trajectories.
-3. Trajectories are then run with the tolerance that this gives, and with the same accuracy for the instant of a jump
-   where the framework has a parameter for it (`--normTol` in C++QED; `norm_tol` in QuTiP, with `norm_t_tol` a
-   hundredth of it; the tolerances of the root finder that dynamiqs' `Event` method has to be given;
-   QuantumOptics.jl and QuantumToolbox.jl find the instant as a root on the interpolant of a step). 64 of them; up to
-   1024 where that takes no more than two minutes; fewer where the time limit doesn't allow 64, but at least 8. The
-   time is that of a trajectory on average.
+1. For each framework and configuration, three trajectories (three seeds) each get the ladder of tolerances, and each
+   run its error against the same trajectory at a relative tolerance of 1e-9: of its values, as above, and of its
+   **number of jumps**, which is compared like a value (with fewer than ten thousand jumps, that means as many as
+   the reference has).
+   The instant of a jump is looked for to the relative tolerance of the run where the framework has a parameter
+   for it (`--normTol` in C++QED; `norm_tol` in QuTiP, with `norm_t_tol` a hundredth of it; QuantumOptics.jl and
+   QuantumToolbox.jl find it as a root on the interpolant of a step; dynamiqs' `Event` method has to be given a root
+   finder, which is at 1e-10 throughout).
+2. **The tolerance for an accuracy is the median of what the three trajectories need.** A small difference can decide
+   which jump comes next, and a trajectory that parts ways with its reference in that way decides nothing.
+3. Trajectories are then run with that tolerance: 64 of them; up to 1024 where that takes no more than two minutes;
+   fewer where the time limit doesn't allow 64, but at least 8. The time is that of a trajectory on average.
 4. Their averages are compared with the master equation where that was solved, and with the averages of C++QED's
    trajectories elsewhere, in units of the standard error: the tables give the median deviation over the instants
    and the observables, which is below 1 for a sampler that is right, and the largest one. So is the number of jumps
    of a trajectory compared.
 
-A trajectory is less accurate than its evolution between two jumps, since the errors add up along it. How much less
-is measured on the one system where it can be: a driven, damped mode stays in a coherent state whatever the jumps, so
-there a *single trajectory* has a closed formula as its reference, and gets a ladder of its own.
+A driven, damped mode stays in a coherent state whatever the jumps, so there a single trajectory has a closed formula
+as well, and every run of the ladders is compared with that too: the check of the method.
+
+It is also why the jumps are counted. A jump leaves a coherent state as it was, so there the values don't depend on
+the instants of the jumps at all, and only their number tells how well these were found. C++QED takes a jump as
+soon as the norm is within `--normTol` of its threshold, which is early more often than late: in the Schrödinger
+picture at a cutoff of 256, with both tolerances at 1e-2, its trajectories have every value within 1e-4 and four
+jumps in 293 too many (23 of 24 trajectories have another number than at 1e-9); at 1e-3 ten of the 24 do, at 1e-4
+two, at 1e-5 none. In a system where a jump changes the state, the values say as much as the number.
+
+**Why not the evolution between two jumps.** That problem (the Schrödinger equation with the non-Hermitian
+Hamiltonian, from a state that a trajectory reached, until the norm has decayed about tenfold) has a reference, is
+solved by every framework, and is measured here like the master equation. The tolerance of the trajectories was at
+first taken from it. For QuTiP and QuantumOptics.jl that is nearly the same: a trajectory of theirs is about as
+accurate as their evolution between jumps at the same tolerance. For C++QED it is not. Between jumps it is far
+more accurate than it is asked to be (in the interaction picture the instants of output bound its steps over so
+short a time, in the Schrödinger picture stability does), but the steps that look for the instant of a jump are
+accepted at the tolerance, and a whole trajectory is about as accurate as that. In the session of 2026-12-29, for a
+driven mode at a cutoff of 256 and a tolerance of 1e-2, C++QED's error between jumps was 4e-7 and that of its
+trajectory 1.4e-2. So it was given 1e-2 for both accuracies, where QuantumOptics.jl was given 3e-5 and 1e-6, and its
+averages differed from those of the others by 16 standard errors. **The trajectory times of that session are not at
+equal accuracy.**
 
 ## What is timed
 
@@ -274,6 +312,7 @@ tar xzf cppqed-frameworks-session.tar.gz && cd cppqed-frameworks-session
 ./session.sh start --smoke    # returns at once; installs (half an hour), builds, runs every system at its smallest sizes:
                               # an hour, and a few more with QuantumOptics.jl (Julia compiles in each of its processes)
 ./session.sh status           # as often as you like; in the end it says FINISHED
+./session.sh stop             # if it has to be: start goes on from where it was
 # … results-smoke.tar.gz is looked at before the real session is started:
 ./session.sh start            # the measurements: days; ./session.sh pack gives what there is so far
 ```

@@ -9,13 +9,15 @@
 #   ./session.sh check    seconds: are the compiler, CMake, Python and taskset there, is there room, can the servers
 #                         of the installs be reached? Configures the build of C++QED, changes nothing else. Do this first.
 #   ./session.sh start [--smoke] [--core C] [--label TEXT] [--rounds N] [--jobs N] [--time-limit SECONDS]
-#                      [--frameworks LIST] [--systems LIST] [--no-install]
+#                      [--frameworks LIST] [--systems LIST] [--problems LIST] [--no-install]
 #                         starts the session detached from the terminal and returns at once: it goes on if the
 #                         connection drops. It installs what is not there yet (about half an hour, 6 GB), builds
 #                         (minutes), measures, and packs.
 #   ./session.sh status   where it is: the end of its log, and whether it has finished. As often as you like.
 #   ./session.sh pack     what a running session has so far, with its tables, as results-so-far.tar.gz: what takes
 #                         long is measured last, so a long session can be looked at underway
+#   ./session.sh stop     stops the session that runs here, with whatever it is measuring at the moment. Nothing is
+#                         lost but that one unit of work: start goes on from where it was
 #
 # First a smoke session, then the real one, in the same directory:
 #
@@ -48,6 +50,7 @@
 #                    cppqed, pyref, qutip, quantumoptics, qiskit-dynamics, dynamiqs, quantumtoolbox). Only what the
 #                    frameworks named need is installed: Julia and a project for each of quantumoptics and
 #                    quantumtoolbox, uv and a Python environment for each of the other three
+#   --problems LIST  of master, nojump (the evolution between two jumps) and trajectories: only these (default: all)
 #   --no-install     install nothing: the session runs with the frameworks that are under env/ already, if any
 #
 # What is installed, all of it under env/ in this directory and nothing as root:
@@ -356,7 +359,7 @@ pack() {
 # ── the session itself: called by start, detached ─────────────────────────────────────────────────────────────────────
 
 session() {
-  local suite=$1 core=$2 label=$3 rounds=$4 jobs=$5 limit=$6 only_frameworks=$7 only_systems=$8 installing=$9
+  local suite=$1 core=$2 label=$3 rounds=$4 jobs=$5 limit=$6 only_frameworks=$7 only_systems=$8 installing=$9 only_problems=${10}
   local out=results; [[ $suite == smoke ]] && out=results-smoke
   trap 'echo "$(date "+%F %T") stopped at: $BASH_COMMAND" > FAILED-'"$suite" ERR
 
@@ -421,7 +424,7 @@ print(",".join(f for f in sys.argv[2].split(",") if f in there))' "$env/drivers.
   # shellcheck disable=SC2086
   python3 "$frameworks/run.py" "$out" --build build --drivers "$env/drivers.json" --suite "$suite" --core "$core" --rounds "$rounds" \
           --label "$label" --commit "$(cat COMMIT)" --time-limit "$limit" \
-          ${chosen:+--frameworks "$chosen"} ${only_systems:+--systems "$only_systems"}
+          ${chosen:+--frameworks "$chosen"} ${only_systems:+--systems "$only_systems"} ${only_problems:+--problems "$only_problems"}
   tables "$out"
 
   if [[ $suite == full ]]; then
@@ -453,9 +456,33 @@ case $command in
   check) check;;
   status) status;;
   pack) pack;;
+  stop)
+    if running; then
+      pid=$(cat session.pid)
+      had_smoke=no; [[ -f FAILED-smoke ]] && had_smoke=yes
+      had_full=no; [[ -f FAILED-full ]] && had_full=yes
+      # start made the session a process group of its own (setsid), and everything it runs is in it
+      kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
+      for _ in 1 2 3 4 5 6 7 8 9 10; do
+        pgrep -g "$pid" > /dev/null 2>&1 || break
+        sleep 1
+      done
+      if pgrep -g "$pid" > /dev/null 2>&1; then
+        kill -KILL -- "-$pid" 2>/dev/null || true
+        sleep 1
+      fi
+      # what the session may have written about being stopped is not a failure
+      [[ $had_smoke == yes ]] || rm -f FAILED-smoke
+      [[ $had_full == yes ]] || rm -f FAILED-full
+      echo "$(date '+%F %T') stopped by ./session.sh stop" >> "$log"
+      echo "stopped the session (process group $pid). ./session.sh start, with the options it had, goes on from where it was;"
+      echo "./session.sh pack packs what there is."
+    else
+      echo "no session is running here"
+    fi;;
   install) install "$@";;
   start)
-    suite=full; core=10; label=zen2-vm; rounds=3; jobs=; limit=; only_frameworks=; only_systems=; installing=yes
+    suite=full; core=10; label=zen2-vm; rounds=3; jobs=; limit=; only_frameworks=; only_systems=; only_problems=; installing=yes
     while [[ $# -gt 0 ]]; do
       case $1 in
         --smoke)      suite=smoke; shift;;
@@ -466,6 +493,7 @@ case $command in
         --time-limit) limit=${2:?--time-limit needs a number of seconds}; shift 2;;
         --frameworks) only_frameworks=${2:?--frameworks needs a list}; shift 2;;
         --systems)    only_systems=${2:?--systems needs a list}; shift 2;;
+        --problems)   only_problems=${2:?--problems needs a list}; shift 2;;
         --no-install) installing=no; shift;;
         *) die "unknown option $1";;
       esac
@@ -480,7 +508,7 @@ case $command in
     fi
     rm -f "FAILED-$suite"
     # detached from the terminal and from the session of the login: a dropped connection doesn't stop it
-    setsid nohup "$0" run-detached "$suite" "$core" "$label" "$rounds" "$jobs" "$limit" "$only_frameworks" "$only_systems" "$installing" >> "$log" 2>&1 < /dev/null &
+    setsid nohup "$0" run-detached "$suite" "$core" "$label" "$rounds" "$jobs" "$limit" "$only_frameworks" "$only_systems" "$installing" "$only_problems" >> "$log" 2>&1 < /dev/null &
     echo $! > session.pid
     sleep 1
     echo "started the $suite session (process $(cat session.pid)). It goes on without this connection."

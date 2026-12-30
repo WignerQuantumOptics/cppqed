@@ -96,14 +96,15 @@ class System:
         self.psi0 = psi
 
     def check(self, path):
-        """The largest deviation of each operator from the one that C++QED wrote out."""
+        """The largest deviation of each operator from the one that C++QED wrote out: of an element, on the scale of the largest one where that is above 1."""
         reference = protocol.read_operators(path)
         if reference['dims'] != self.model['dims']:
             return {'ok': False, 'why': f"dimensions {reference['dims']} in the file, {self.model['dims']} in the model"}
 
         def deviation(rows, matrix):
             mine = {(i, j): v for i, row in enumerate(rows) for j, v in row.items()}
-            return max((abs(mine.get(ij, 0) - matrix.get(ij, 0)) for ij in mine.keys() | matrix.keys()), default=0.)
+            scale = max(1., max((abs(v) for v in matrix.values()), default=0.))
+            return max((abs(mine.get(ij, 0) - matrix.get(ij, 0)) for ij in mine.keys() | matrix.keys()), default=0.) / scale
 
         res = {'K': deviation(self.K, reference['K']), 'J': [], 'labels': [label for label, _ in reference['J']],
                'psi0': max(abs(a - b) for a, b in zip(self.psi0, reference['psi']))}

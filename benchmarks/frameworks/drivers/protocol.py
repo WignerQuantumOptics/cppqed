@@ -25,7 +25,8 @@ The job:
 
 The result, written again after every run, so that a driver that is killed leaves what it had:
   framework, versions, config, threads
-  check       {K, J: [...], psi0, ok} with the largest deviation of each operator from the C++QED one
+  check       {K, J: [...], psi0, ok} with the largest deviation of each operator from the C++QED one: of an element,
+              on the scale of the largest element of the operator where that is above 1
   seconds_setup       building the operators
   seconds_first_call  the warm-up solution
   runs        for each run of the job, in its order: {rtol, atol, seconds: [one for each repeat], values, …},
@@ -41,7 +42,10 @@ import os
 import sys
 import time
 
-CHECK_TOLERANCE = 1e-12  # how far an operator may be from the C++QED one, element by element
+# How far an operator may be from the C++QED one, element by element, on the scale of its largest element where that
+# is above 1. (It was an absolute tolerance at first: a Kerr term at a cutoff of 1024 has elements of 5e5, and
+# rounding alone was 6e-11 then.)
+CHECK_TOLERANCE = 1e-12
 
 
 def read_job(path):

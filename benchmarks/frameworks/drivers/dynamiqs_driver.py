@@ -20,8 +20,9 @@ The configuration of a job:
   nothing, so the values are those of the state as it is, and the norm is one of them.
 - Trajectories are jssesolve with the Event method: all of them in one call, which is how dynamiqs runs trajectories
   (it vectorizes over their random keys). Event has no default for how the instant of a click is found: it gets a
-  root finder (Newton, as in dynamiqs' own tests) with the accuracy that the trajectories are run at. The random keys
-  are split from one key, made of the first seed of the run.
+  root finder (Newton, as in dynamiqs' own tests), with one tolerance in every run, 1e-10, whatever the job asks
+  for the instant of a jump: another root finder is another compilation, and a tighter one costs Newton an
+  iteration. The random keys are split from one key, made of the first seed of the run.
 - The tolerances are those of the job. run.py gives an absolute tolerance of a hundredth of the relative one, not
   the equal ones that dynamiqs has by default: with those, a loose relative tolerance leaves trajectories wrong
   (the root finder then fails, or it does not and the result is wrong all the same).
@@ -31,8 +32,9 @@ solver when it is first called with arrays of given shapes:
 - for the master equation and the evolution between jumps, the first solution of a process, which is not counted
   (seconds_first_call), has the shapes of all the later ones: it is over a thousandth of the time, with as many
   instants of output. Tolerances are data, not shapes: a ladder compiles once;
-- for trajectories the shapes include their number, so the ensemble of a run is solved once before it is timed
-  (seconds_compilation_and_first_solution): not counted either, but it doubles what an ensemble takes.
+- for trajectories the shapes include their number, so the first run of a process with a given number of
+  trajectories is solved once before it is timed (seconds_compilation_and_first_solution): not counted either, but
+  it doubles what an ensemble takes. A ladder of single trajectories compiles once.
 """
 import platform
 import time
@@ -51,6 +53,7 @@ import protocol
 
 MAX_STEPS = 2 ** 31 - 2  # of the integrator: never the limit (its default of 100000 raises an error where it is reached)
 MOST_CLICKS = 10_000     # that a trajectory may have (the default of jssesolve): beyond it dynamiqs stops a trajectory without a word
+CLICK_TOLERANCE = 1e-10  # of the root finder for the instant of a click, in every run
 
 
 def run_job(job, result):
@@ -113,16 +116,14 @@ def run_job(job, result):
     def nojump(run, times):
         return {'values': values_of(dq.sesolve(Hnh, psi0, times, exp_ops=e_ops, method=integrator(run), save_states=False).expects)}
 
-    events = {}  # one method object for the solution that compiles and for those that are timed: an equal one may compile again
+    # One root finder for every run of the process: dynamiqs compiles anew for another one, tolerances included
+    finder = optx.Newton(CLICK_TOLERANCE, CLICK_TOLERANCE, jtu.Partial(optx.rms_norm))
 
     def trajectories(run, times):
-        tolerance = run.get('norm_tol', 1e-4)
-        key = (run['rtol'], run['atol'], tolerance)
-        if key not in events:
-            events[key] = dq.method.Event(noclick_method=integrator(run), root_finder=optx.Newton(tolerance, tolerance, jtu.Partial(optx.rms_norm)))
         seeds = [int(seed) for seed in run['seeds']]
         keys = jax.random.split(jax.random.key(seeds[0]), len(seeds))
-        solved = dq.jssesolve(H, c_ops, psi0, times, keys, exp_ops=e_ops, method=events[key], save_states=False, nmaxclick=MOST_CLICKS)
+        solved = dq.jssesolve(H, c_ops, psi0, times, keys, exp_ops=e_ops, method=dq.method.Event(noclick_method=integrator(run), root_finder=finder),
+                              save_states=False, nmaxclick=MOST_CLICKS)
         expects = np.asarray(solved.expects)             # (trajectory, observable, instant), of normalized states
         clicks = np.asarray(solved.nclicks).sum(axis=-1)  # of each trajectory, over the jump operators
         if clicks.max() >= MOST_CLICKS:
@@ -131,9 +132,14 @@ def run_job(job, result):
         return matrices.ensemble(each, clicks)
 
     if job['problem'] == 'trajectories':
+        compiled = set()  # the numbers of trajectories that this process has solved for
+
         def compile_for(run):
+            if len(run['seeds']) in compiled:
+                return {}
             begin = time.perf_counter()
             trajectories(run, times)
+            compiled.add(len(run['seeds']))
             return {'seconds_compilation_and_first_solution': time.perf_counter() - begin}
 
         protocol.timed_runs(job, result, lambda run: trajectories(run, times), prepare=compile_for)

@@ -19,8 +19,9 @@ For the master equation the construction is where QuTiP builds the Liouvillian.
   product as the fast index, so the factor of axis 0 comes last.
 - The master equation is left with QuTiP's normalization of the output (normalize_output, on by default), as C++QED
   normalizes ρ after every step; for the evolution between jumps it is switched off, since there the norm is a result.
-- Trajectories run one after the other in the process (map: serial). norm_tol is given the accuracy that the
-  trajectories are run at, norm_t_tol a hundredth of it (the ratio of QuTiP's defaults, 1e-4 and 1e-6).
+- Trajectories run one after the other in the process (map: serial). norm_tol is what the job gives for the run (the
+  relative tolerance of its integrator), norm_t_tol a hundredth of it (the ratio of QuTiP's defaults, 1e-4 and
+  1e-6), and norm_steps 100 instead of 5, so that the search can get there.
 """
 import platform
 import time

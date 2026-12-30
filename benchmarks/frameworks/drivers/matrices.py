@@ -63,7 +63,10 @@ def generator(H, c_ops):
 
 
 def check(model, H, c_ops, psi0, path):
-    """The largest deviation of each operator from the one that C++QED wrote out. H and c_ops: anything that scipy.sparse.csr_matrix takes."""
+    """The largest deviation of each operator from the one that C++QED wrote out. H and c_ops: anything that scipy.sparse.csr_matrix takes.
+
+    Of an element, on the scale of the largest element of the operator where that is above 1.
+    """
     reference = protocol.read_operators(path)
     if reference['dims'] != model['dims']:
         return {'ok': False, 'why': f"dimensions {reference['dims']} in the file, {model['dims']} in the model"}
@@ -75,7 +78,8 @@ def check(model, H, c_ops, psi0, path):
 
     def deviation(a, b):
         difference = abs(sp.csr_matrix(a) - b)
-        return float(difference.max()) if difference.nnz else 0.
+        scale = max(1., float(abs(b).max())) if b.nnz else 1.
+        return (float(difference.max()) if difference.nnz else 0.) / scale
 
     res = {'K': deviation(generator(H, c_ops), matrix(reference['K'])), 'J': [], 'labels': [label for label, _ in reference['J']],
            'psi0': float(np.max(np.abs(np.asarray(psi0).ravel() - np.array(reference['psi']))))}

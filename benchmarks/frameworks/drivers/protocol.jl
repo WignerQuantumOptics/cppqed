@@ -10,7 +10,9 @@
 using SparseArrays
 import JSON
 
-const CHECK_TOLERANCE = 1e-12  # how far an operator may be from the C++QED one, element by element
+# How far an operator may be from the C++QED one, element by element, on the scale of its largest element where
+# that is above 1 (protocol.py has why)
+const CHECK_TOLERANCE = 1e-12
 complexof(x) = complex(Float64(x[1]), Float64(x[2]))
 
 
@@ -75,9 +77,11 @@ function read_operators(path)
 end
 
 
-function largest_deviation(a, b)
-    d = a - b
-    isempty(nonzeros(d)) ? 0.0 : Float64(maximum(abs, nonzeros(d)))
+"The largest deviation of an element of a from that of the reference, on the scale of the largest element of the reference where that is above 1"
+function largest_deviation(a, reference)
+    d = a - reference
+    scale = isempty(nonzeros(reference)) ? 1.0 : max(1.0, Float64(maximum(abs, nonzeros(reference))))
+    isempty(nonzeros(d)) ? 0.0 : Float64(maximum(abs, nonzeros(d))) / scale
 end
 
 
