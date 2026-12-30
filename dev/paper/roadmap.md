@@ -79,8 +79,12 @@ How the journal handles the code (same page):
 **In:** everything in the table above. That is M1–M6 as they stand, plus M7, which since D3 includes the
 multilevel system (#101).
 
+**To be placed [A]:** the port to the library's `std::mdspan` views (#20, #75–#78). Since D10 the library that
+Paper 1 describes has them, and with D6 C++QED has to be on that library by the freeze, so the port can no longer
+stay unscheduled. Where it goes among the phases is not decided.
+
 **Not on the path.** These stay unscheduled, and the paper's outlook mentions them at most:
-`std::mdspan` (#20, #75–#79), GPUs, HDF5 (#67), the `OBSERVER` unification (#66), compile-time leading
+GPUs, HDF5 (#67), the `OBSERVER` unification (#66), compile-time leading
 dimensions (#65), steady-state solvers (#83), spectra (#84), Master integrators that preserve positivity
 (#85), the numpy bridge (#86), time averaging (#82), the PRNG study (#81), and the pull-request workflow
 (#88).
@@ -123,6 +127,12 @@ closed.
 - **D8. `SliceIterator.h` stays in C++QED** (#24, closed).
 - **D9. The manuscript is on Overleaf.** András starts the project and clones it next to Paper 1's; it starts
   from Paper 1's set-up (SciPost class, zref-clever, minted).
+- **D10. Paper 1 describes the library with `std::mdspan` views** (decided 2026-12-30; library pull request
+  lib#40, reversing lib#14). C++26 is not required: the library stays C++23, with the Kokkos reference
+  implementation of `mdspan` unless the standard library has it with `submdspan`. Static dimensions are mentioned
+  in Paper 1 as a possibility only, with the caveat that they are not expected to change the kernels; #65 stays
+  off the path. For C++QED this makes the port of its views and slicing (#76–#78) something to place (Sec. 3),
+  and brings one more source dependency for offline builds (`FETCHCONTENT_SOURCE_DIR_MDSPAN`).
 
 ### Phase 1: Correct trajectories, robust runs (M1) — done 2026-12-20
 
