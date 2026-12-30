@@ -313,6 +313,12 @@ with the kinetic energy in its exact propagator: the first quadratic spectrum in
        trajectories (values and number of jumps against the same trajectory at 1e-9; the median of three). And
        operators were compared with an absolute tolerance, which refused every model of the Kerr mode at cutoffs
        from 256 on; it is relative now, and a smoke session compares the models at the largest sizes too.
+     - 2026-12-30, evening: the smoke session of the new suite passed on the cloud machine with all five
+       frameworks (1640 units of work, none failed), QuantumToolbox.jl on its first run. Its timing samples showed
+       that a short run of C++QED, a process of its own, starts on a core at a low clock frequency there (up to
+       1.65 times slower than the same run on a core that is at speed, which is where the other frameworks are
+       timed): the executables now keep the core busy for 50 ms before they start their clock. The session that
+       measures is next.
    - Left for later: Hamiltonians that depend on time, the ion of the main text as a benchmark system, memory.
 3. The three example applications of D3, with the scripts for their figures (#99). The ion, which the main
    text presents, has its multilevel system since 2026-12-26 (#101): the number of levels in the type, and
