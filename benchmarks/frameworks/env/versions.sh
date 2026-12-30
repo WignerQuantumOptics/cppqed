@@ -18,3 +18,6 @@ JULIA_SHA256=3e43b510e4174d2cf711d181eeb6980f87116224eac9d8c9a0ec21d6ec8acad1
 # the latest registered QuantumOptics.jl, and the JSON package that its driver reads the jobs with
 QUANTUMOPTICS_VERSION=1.2.10
 JSON_VERSION=0.21.4
+
+# QuantumToolbox.jl, in a Julia project of its own (looked up on 2026-12-29)
+QUANTUMTOOLBOX_VERSION=0.52.0

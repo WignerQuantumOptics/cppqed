@@ -1,12 +1,15 @@
 # C++QED against other frameworks, at equal accuracy
 
-How long does C++QED take for a problem that QuTiP, QuantumOptics.jl or Qiskit Dynamics solves as well, when all of
-them are asked for the same accuracy, and how does that change with the dimension of the Hilbert space? This
+How long does C++QED take for a problem that QuTiP, QuantumOptics.jl, QuantumToolbox.jl, dynamiqs or Qiskit Dynamics
+solves as well, when all of them are asked for the same accuracy, and how does that change with the dimension of
+the Hilbert space? This
 directory has the suite that measures it ([#80](https://github.com/WignerQuantumOptics/cppqed/issues/80)): the
 systems, a driver for each framework, the script that runs a session, and the script that makes the tables.
 
-**State, 2026-12-29.** The suite has passed its smoke session on the cloud machine, with all three frameworks; the
-session that measures has not run yet.
+**State, 2026-12-30.** The session that measures C++QED against QuTiP, QuantumOptics.jl and Qiskit Dynamics is
+running on the cloud machine since 2026-12-29 (C++QED at e96ef4bf), after its smoke session passed there. dynamiqs
+and QuantumToolbox.jl were added after it had started: they get a session of their own on a second machine of the
+same kind, with C++QED beside them.
 - **The smoke session on the cloud machine** (2026-12-29, C++QED at e96ef4bf; every system at its smallest sizes,
   767 units of work, none failed; an hour and a half, the installs included):
   - **QuantumOptics.jl 1.2.10** on Julia 1.13.5, which had never run before, in its three configurations: its
@@ -16,10 +19,22 @@ session that measures has not run yet.
     averages within the statistical error. What that session installed is in `env/julia`;
   - QuTiP and Qiskit Dynamics as on the development machine, below.
   - Two things about the timings there, which the tables of a session don't show (the samples in `results.json`
-    do): the first timed solution of a Julia process is still slower than the following ones (by some 4 ms with
-    sparse operators and some 60 ms with lazy ones, in systems of these sizes), and the times of C++QED for runs
-    of 1 to 100 ms come in two groups about 20% apart, most of them in the slower one, which they don't on the
-    development machine. Neither is understood yet.
+    do). The first timed solution of a Julia process was still slower than the following ones (by some 4 ms with
+    sparse operators and some 60 ms with lazy ones, in systems of these sizes): the solution that Julia compiles
+    for had two instants of output, and so never saved between two steps. It has every instant now, but not in
+    the session that is running. And the times of C++QED for runs of 1 to 100 ms come in two groups about 20%
+    apart, most of them in the slower one, which they don't on the development machine: not understood yet.
+- **dynamiqs 0.3.7**, tried on the development machine (2026-12-30; the smoke suite with C++QED and the reference
+  driver, 376 units of work, none failed), in its three configurations: its operators are C++QED's in every system
+  (to 2e-14); its solutions of the master equation and of the evolution between jumps come to the reference
+  within 1e-9; the averages of its trajectories are the master equation's within the statistical error, and so is
+  their number of jumps (with 8192 trajectories: 12.32 ± 0.04 against 12.27 for an atom in a cavity, 27.16 ± 0.09
+  against 27.04 for Jaynes–Cummings). What it took: double precision, and an absolute tolerance below the relative
+  one ("Equal accuracy" has why).
+- **Not tried: QuantumToolbox.jl.** Its driver is written from the sources of 0.52.0, and was read against them by a
+  second reader, who found nothing that would fail; Julia is not installed on the development machine. The
+  QuantumOptics.jl driver has not run either since what the two share moved into `protocol.jl`. The smoke session
+  on the second machine is the first run of both, and of the installation of QuantumToolbox.jl.
 - Tried on the development machine, in smoke sessions (every system at its smallest sizes; no unit of work failed)
   that `session.sh` ran from a bundle, installing QuTiP and Qiskit Dynamics itself:
   - the C++QED executables, and the definition of every system (each agrees with the operators that its executable
@@ -42,15 +57,15 @@ development machine are not for use. Results will be in `results/`, one director
 
 Three kinds of problems, on a single core:
 
-| | C++QED | QuTiP | QuantumOptics.jl | Qiskit Dynamics |
-|---|---|---|---|---|
-| the master equation | `Master` | `MESolver` | `timeevolution.master` | `Solver` with dissipators |
-| a quantum-jump trajectory | `QuantumJumpMonteCarlo` | `MCSolver` | `timeevolution.mcwf` | — |
-| the evolution between two jumps | `Schrödinger` | `SESolver` | `timeevolution.schroedinger` | `Solver` |
+| | C++QED | QuTiP | QuantumOptics.jl | QuantumToolbox.jl | dynamiqs | Qiskit Dynamics |
+|---|---|---|---|---|---|---|
+| the master equation | `Master` | `MESolver` | `timeevolution.master` | `mesolve` | `mesolve` | `Solver` with dissipators |
+| a quantum-jump trajectory | `QuantumJumpMonteCarlo` | `MCSolver` | `timeevolution.mcwf` | `mcsolve` | `jssesolve` | — |
+| the evolution between two jumps | `Schrödinger` | `SESolver` | `timeevolution.schroedinger` | `sesolve` | `sesolve` | `Solver` |
 
 The third one is the Schrödinger equation with the non-Hermitian Hamiltonian H − (i/2)ΣJ†J. It is what a trajectory
 integrates between two jumps, it is what the tolerances of the trajectories are calibrated on (below), and it is the
-one problem of a state vector that all four solve.
+one problem of a state vector that all of them solve.
 
 The figure of merit is the **time of a solution at a given accuracy**: 1e-4 and 1e-7 for the master equation and the
 evolution between jumps, 1e-4 and 1e-6 for trajectories. The published comparisons of such frameworks (the
@@ -73,8 +88,8 @@ A system exists in two forms (`cases.py`):
    small matrices, one factor for a subsystem at most.
 
 The driver of a framework builds its operators from the model with the framework's own tensor products
-(`qutip.tensor`; `tensor`, `LazyTensor` and `LazySum` in QuantumOptics.jl; Kronecker products of sparse matrices for
-Qiskit Dynamics, which has no operators of its own). So a driver has no physics in it, and no conventions to get
+(`qutip.tensor`; `tensor`, `LazyTensor` and `LazySum` in QuantumOptics.jl; `tensor` in QuantumToolbox.jl; `dq.tensor`
+in dynamiqs; Kronecker products of sparse matrices for Qiskit Dynamics, which has no operators of its own). So a driver has no physics in it, and no conventions to get
 wrong: which state of a qubit is the upper one, which factor of a product is the fast index, whether a rate is that of
 the amplitude or of the population are all settled once, in the model.
 
@@ -96,7 +111,8 @@ For the master equation and for the evolution between jumps, for each framework 
 
 1. **A ladder of tolerances** of its ODE integrator: relative tolerances from 1e-2 to 1e-12, two for each decade. The
    absolute tolerance follows at the ratio that the framework has by default (1e-6 of the relative one in C++QED,
-   1e-2 in the others). The ladder is climbed from the loosest tolerance, and ends when two runs in a row are within
+   1e-2 in the others). dynamiqs, whose two defaults are equal, gets 1e-2 as well: between two jumps the norm of
+   the state decays, and with an absolute tolerance as loose as the relative one its trajectories were wrong. The ladder is climbed from the loosest tolerance, and ends when two runs in a row are within
    a tenth of the tightest accuracy: the tolerances beyond are the expensive ones, and are not needed.
 2. **The error of each run** against a reference: the largest deviation of an observable at one of ten instants,
    relative to the largest size the observable takes where that is above 1 (a photon number of hundreds is compared
@@ -124,7 +140,8 @@ two jumps, which is deterministic:
    is the integrator, the Hamiltonian and the stiffness of its trajectories.
 3. Trajectories are then run with the tolerance that this gives, and with the same accuracy for the instant of a jump
    where the framework has a parameter for it (`--normTol` in C++QED; `norm_tol` in QuTiP, with `norm_t_tol` a
-   hundredth of it; QuantumOptics.jl finds the instant as a root on the interpolant of a step). 64 of them; up to
+   hundredth of it; the tolerances of the root finder that dynamiqs' `Event` method has to be given;
+   QuantumOptics.jl and QuantumToolbox.jl find the instant as a root on the interpolant of a step). 64 of them; up to
    1024 where that takes no more than two minutes; fewer where the time limit doesn't allow 64, but at least 8. The
    time is that of a trajectory on average.
 4. Their averages are compared with the master equation where that was solved, and with the averages of C++QED's
@@ -140,11 +157,14 @@ there a *single trajectory* has a closed formula as its reference, and gets a la
 
 - **The call of the solver**: for C++QED the construction of the trajectory and its run, timed inside the executable
   (`cppqed/Benchmark.h`); for QuTiP the construction of the solver, where it builds the Liouvillian, and its run; for
-  QuantumOptics.jl the call of `timeevolution.…`; for Qiskit Dynamics the construction of the `Solver`, the solution,
-  and the expectation values, which it leaves to the user.
+  QuantumOptics.jl the call of `timeevolution.…`; for QuantumToolbox.jl and dynamiqs the call of the solver function
+  (for dynamiqs until the values are there: JAX computes asynchronously); for Qiskit Dynamics the construction of
+  the `Solver`, the solution, and the expectation values, which it leaves to the user.
 - **Not in it:** the start of a process, the construction of the operators, and whatever a framework compiles when it
   is first called. The last is reported on its own: the first solution of a process for Julia and JAX, and for C++QED
-  the time of compiling each executable (`compile-times.txt` of a session).
+  the time of compiling each executable (`compile-times.txt` of a session). That first solution has every instant of
+  output, over a thousandth of the time: what a solver does between two steps is compiled only when it is done.
+  dynamiqs compiles for the number of trajectories as well, so an ensemble is solved once before it is timed.
 - **One core, one thread.** Every measured process is pinned to the same core, and the thread pools of BLAS, Julia
   and JAX are set to one thread.
 - **Ten instants of output**, at which every framework evaluates the same observables.
@@ -201,6 +221,16 @@ its developers recommend for speed. `run.py` lists them (`CONFIGURATIONS`); each
   C++QED's are not. The master equation multiplies ρ by the adjoints of the lazy operators as well: `lazy` leaves
   these to the package, as a user would, and `lazy-adjoints` gives them as lazy operators of sparse factors of their
   own. Which of the two is faster could not be told from the sources.
+- **QuantumToolbox.jl 0.52.0** on the same Julia, in a project of its own: the integrators `DP5` (the default of its
+  `mesolve` and `mcsolve`) and `Vern7` (that of its `sesolve`), each for all three problems; and for the master
+  equation each with `matrix_form`, which keeps ρ as a matrix instead of a vector under a Liouvillian of the squared
+  dimension (the default), and which its documentation has for large Hilbert spaces.
+- **dynamiqs 0.3.7** on JAX, on the CPU and **in double precision**: its default is single, where an accuracy of 1e-7
+  is out of reach. Its default layout of the operators (`dia`: the diagonals that are not zero) with its default
+  integrator `Tsit5` and with `Dopri8`, and dense operators with `Tsit5`. Trajectories are its `Event` method, with
+  a Newton root finder for the instant of a click, which it has no default for. dynamiqs is made for GPUs and for
+  batches of solutions; here it is on one core of a CPU like the others, with all the trajectories of an ensemble
+  in one call, which is how it runs them.
 - **Qiskit Dynamics 0.6.0**: dense with SciPy's `DOP853` (its default), the same in the rotating frame of the
   diagonal of the Hamiltonian, dense and compiled with JAX, sparse with JAX in the rotating frame (what its
   documentation recommends for larger systems), and sparse with SciPy. It has no trajectories, and its `Solver` takes
@@ -227,8 +257,9 @@ python3 benchmarks/frameworks/test_run.py
 ```
 
 The other frameworks are given with `--drivers`, a file that says how each is started. On a benchmark machine
-`session.sh` does all of it: it installs the three frameworks into a directory of its own without root (uv with a
-Python of its own for QuTiP and for Qiskit Dynamics, and Julia; `env/` has the versions), builds, measures, and packs.
+`session.sh` does all of it: it installs the frameworks into a directory of its own without root (uv with a Python
+of its own and an environment for each of QuTiP, Qiskit Dynamics and dynamiqs; Julia with a project for each of
+QuantumOptics.jl and QuantumToolbox.jl; `env/` has the versions), builds, measures, and packs.
 The machine doesn't need the repository, only a bundle:
 
 ```bash
@@ -261,6 +292,9 @@ tar xzf cppqed-frameworks-session.tar.gz && cd cppqed-frameworks-session
   its units of work say why (the end of the driver's output; all of it is in `work/`), and the tables say `failed`.
   Whatever goes wrong with one unit of work, in a driver or in `run.py` itself, is recorded as its result, and the
   next one follows.
+- **Times compare within a session.** Frameworks that were measured in different sessions, or on different machines,
+  are compared through C++QED, which is in every session (it makes the references): the tables give the time of
+  each framework over C++QED's in the same session. Two virtual machines of one kind are still two machines.
 - A directory is of one bundle. A later bundle (a corrected driver, say) is unpacked elsewhere, and can use what
   the earlier one installed: `ln -s <the earlier directory>/env env` in the new one, before `./session.sh check`.
 - `session.sh` has the options at its head: the core, the label of the machine, the time limit, a subset of the
@@ -288,7 +322,8 @@ What a session leaves, and packs:
 | `cppqed/` | the executables, and `Benchmark.h`, which they share: the kinds of evolution, the timing, the operators written out |
 | `drivers/protocol.py` | what a driver is given and what it returns |
 | `drivers/pyref.py` | the reference driver in plain Python |
-| `drivers/qutip_driver.py`, `quantumoptics_driver.jl`, `qiskit_dynamics_driver.py` | the three frameworks; `matrices.py` has the model as SciPy matrices for the two in Python |
+| `drivers/qutip_driver.py`, `dynamiqs_driver.py`, `qiskit_dynamics_driver.py` | the frameworks in Python; `matrices.py` has the model as SciPy matrices for them |
+| `drivers/quantumoptics_driver.jl`, `quantumtoolbox_driver.jl` | the frameworks in Julia; `protocol.jl` has what the two share |
 | `env/` | what `session.sh` installs: the versions, and every package of the installs that were tried: `*.lock` for the two Python environments, `julia/` (project and manifest) for Julia, from the smoke session on the cloud machine |
 | `bundle.sh`, `session.sh` | a session on a machine without the repository |
 

@@ -23,7 +23,9 @@
 # The ODE integrator is the default one, DP5 (Dormand-Prince 5(4)), with the tolerances of the job.
 #
 # What is timed is the call of the solver, as for every framework: the operators are built before, and a first
-# solution, which Julia compiles for, is not counted (it is reported as seconds_first_call).
+# solution, which Julia compiles for, is not counted (it is reported as seconds_first_call). It is over a thousandth
+# of the time, with every instant of output: with two instants, as it was at first, the first timed solution of a
+# process was still slower than the following ones (by 4 to 60 ms, in the smoke session of 2026-12-29).
 #
 # - A tensor product has its first factor as the fast index, as the model has axis 0: nothing is reordered.
 # - Subnormal numbers are flushed to zero, as the benchmarks of QuantumOptics.jl do, and as C++QED does.
@@ -35,147 +37,12 @@ using SparseArrays
 using QuantumOptics
 import JSON
 
-const CHECK_TOLERANCE = 1e-12  # how far an operator may be from the C++QED one, element by element
+include(joinpath(@__DIR__, "protocol.jl"))  # what the Julia drivers share: the files of a job, the timing of its runs
+
 const MAXITERS = typemax(Int)  # of the integrator: never the limit
-
-complexof(x) = complex(Float64(x[1]), Float64(x[2]))
-
-
-function write_result(path, data)
-    open(path * ".part", "w") do io
-        JSON.print(io, data)
-    end
-    mv(path * ".part", path; force=true)
-end
-
-
-"The file that the C++QED executable writes with --dumpOperators: dims, K, the jump operators with their labels, and the state"
-function read_operators(path)
-    lines = readlines(path)
-    (!isempty(lines) && lines[1] == "cppqed-frameworks-benchmark operators 1") || error("$path is not a file of operators")
-    dims = Int[]
-    K = nothing
-    Js = Any[]
-    labels = String[]
-    psi = ComplexF64[]
-    k = 2
-    while k <= length(lines)
-        head = split(lines[k])
-        k += 1
-        if head[1] == "dims"
-            dims = parse.(Int, head[3:end])
-        elseif head[1] == "K" || head[1] == "J"
-            n = parse(Int, head[2])
-            D = prod(dims)
-            rows = Int[]
-            columns = Int[]
-            values = ComplexF64[]
-            for line in lines[k:k+n-1]
-                f = split(line)
-                push!(rows, parse(Int, f[1]) + 1)
-                push!(columns, parse(Int, f[2]) + 1)
-                push!(values, complex(parse(Float64, f[3]), parse(Float64, f[4])))
-            end
-            k += n
-            matrix = sparse(rows, columns, values, D, D)
-            if head[1] == "K"
-                K = matrix
-            else
-                push!(Js, matrix)
-                push!(labels, join(head[3:end], " "))
-            end
-        elseif head[1] == "psi"
-            n = parse(Int, head[2])
-            for line in lines[k:k+n-1]
-                f = split(line)
-                push!(psi, complex(parse(Float64, f[1]), parse(Float64, f[2])))
-            end
-            k += n
-        elseif head[1] == "end"
-            K === nothing && error("$path has no K")
-            return dims, K, Js, labels, psi
-        else
-            error("$path: unexpected line $(lines[k-1])")
-        end
-    end
-    error("$path is cut short")
-end
-
-
-function largest_deviation(a, b)
-    d = a - b
-    isempty(nonzeros(d)) ? 0.0 : Float64(maximum(abs, nonzeros(d)))
-end
-
-
-"The expectation values of e_ops as the numbers of the output: a complex one as two"
-function flat_values(row, model)
-    out = Float64[]
-    for (v, e) in zip(row, model["e_ops"])
-        isfinite(v) || error("the solution is not finite")
-        push!(out, real(v))
-        e["complex"] && push!(out, imag(v))
-    end
-    out
-end
-
 
 "The adjoint of a LazyTensor of sparse factors, with factors that are sparse matrices again"
 lazyadjoint(t) = LazyTensor(t.basis_r, t.basis_l, t.indices, Tuple(SparseOperator(o.basis_r, o.basis_l, sparse(o.data')) for o in t.operators), conj(t.factor))
-
-
-mean_of(v) = sum(v) / length(v)
-
-"The standard error of the mean of v"
-sem_of(v) = length(v) > 1 ? sqrt(sum(abs2, v .- mean_of(v)) / (length(v) - 1) / length(v)) : 0.0
-
-
-"each[trajectory][instant][number] -> the mean and its standard error"
-function ensemble_average(each, jumps)
-    n = length(each)
-    instants = length(each[1])
-    numbers = length(each[1][1])
-    means = [[mean_of([each[i][k][j] for i in 1:n]) for j in 1:numbers] for k in 1:instants]
-    errors = [[sem_of([each[i][k][j] for i in 1:n]) for j in 1:numbers] for k in 1:instants]
-    Dict{String,Any}("values" => means, "sem" => errors, "trajectories" => n, "jumps" => mean_of(jumps), "jumps_sem" => sem_of(jumps))
-end
-
-
-"The runs of a job: solve(run) -> the entries of the result besides the time. A run that fails is recorded and the next one tried"
-function timed_runs(job, result, path, solve)
-    limit = get(job, "time_limit", nothing)
-    over = nothing
-    stop = get(job, "stop", nothing)
-    for run in job["runs"]
-        stop !== nothing && isfile(stop) && break  # run.py has what it needs: the remaining runs are left
-        entry = Dict{String,Any}("rtol" => run["rtol"], "atol" => run["atol"])
-        if over !== nothing
-            entry["skipped"] = "a run before this took $(round(Int, over)) s, over the limit of $(round(Int, limit)) s"
-        else
-            try
-                seconds = Float64[]
-                solved = Dict{String,Any}()
-                for _ in 1:get(run, "repeats", 1)
-                    start = time_ns()
-                    solved = solve(run)
-                    push!(seconds, (time_ns() - start) / 1e9)
-                    if limit !== nothing && seconds[end] > limit
-                        over = seconds[end]
-                        break
-                    end
-                end
-                entry["seconds"] = seconds
-                merge!(entry, solved)
-            catch e
-                showerror(stderr, e, catch_backtrace())  # the whole of it into the log
-                println(stderr)
-                entry["error"] = first(sprint(showerror, e), 2000)
-            end
-        end
-        push!(result["runs"], entry)
-        write_result(path, result)
-    end
-end
 
 
 function main()
@@ -388,18 +255,14 @@ function main()
         solve = Dict("master" => master, "nojump" => nojump, "trajectories" => trajectories)[job["problem"]]
 
         # A first solution, for the compilation. A trajectory has to be a whole one, so that a jump is compiled as well
-        if get(job, "warmup", false) && !isempty(job["runs"])
-            first_run = copy(job["runs"][1])
-            start = time_ns()
+        first_solution(job, result, path) do first_run
             if job["problem"] == "trajectories"
                 first_run["seeds"] = [0]
                 solve(first_run, times)
                 ensemble_average([[[0.0, 1.0]], [[1.0, 0.0]]], [0, 1])  # the statistics of several trajectories, compiled here too
             else
-                solve(first_run, [0.0, times[2] * 1e-3])
+                solve(first_run, times .* 1e-3)  # every instant, so that what saves between two steps is compiled as well
             end
-            result["seconds_first_call"] = (time_ns() - start) / 1e9
-            write_result(path, result)
         end
 
         timed_runs(job, result, path, run -> solve(run, times))
@@ -409,10 +272,4 @@ function main()
     write_result(path, result)
 end
 
-try
-    main()
-catch e
-    showerror(stderr, e, catch_backtrace())
-    println(stderr, "\nFAILED: ", first(sprint(showerror, e), 1000))  # run.py keeps the end of the log
-    exit(1)
-end
+run_driver(main)

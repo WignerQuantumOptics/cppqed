@@ -1,0 +1,4 @@
+# dynamiqs for the framework benchmarks (#80): session.sh installs this into env/dynamiqs.
+# JAX, diffrax and the rest are left to the resolver, within what dynamiqs 0.3.7 asks for; what it chose is
+# recorded in the results of a session (dynamiqs.freeze). QuTiP comes with it: dynamiqs depends on it.
+dynamiqs==0.3.7

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Copyright András Vukics 2026. Distributed under the Boost Software License, Version 1.0. (See accompanying file LICENSE.txt)
-# A session of the framework benchmarks (#80) on a machine that doesn't have this repository: installs QuTiP,
-# QuantumOptics.jl and Qiskit Dynamics into this directory, builds C++QED from the bundle that bundle.sh made,
-# measures, and packs the results.
+# A session of the framework benchmarks (#80) on a machine that doesn't have this repository: installs the other
+# frameworks (QuTiP, QuantumOptics.jl, Qiskit Dynamics, dynamiqs, QuantumToolbox.jl) into this directory, builds
+# C++QED from the bundle that bundle.sh made, measures, and packs the results.
 #
 # Run it in the unpacked bundle (the directory cppqed-frameworks-session), with one of:
 #
@@ -43,16 +43,17 @@
 #   --jobs N         compilers at once (default: one per 2.5 GB of free memory, and no more than the cores)
 #   --time-limit S   seconds that a single solution may take (default 1800, in a smoke session 300). A framework that
 #                    takes longer at a size is left out at the larger ones. This is what the length of a session
-#                    depends on most: a ladder is up to twenty solutions, of fifteen configurations
+#                    depends on most: a ladder is up to twenty solutions, of up to twenty-two configurations
 #   --frameworks, --systems   only these, separated by commas (cppqed/benchmarks/frameworks/run.py has the names:
-#                    cppqed, pyref, qutip, quantumoptics, qiskit-dynamics). Only what the frameworks named need is
-#                    installed: Julia for quantumoptics, uv and a Python environment for each of the other two
+#                    cppqed, pyref, qutip, quantumoptics, qiskit-dynamics, dynamiqs, quantumtoolbox). Only what the
+#                    frameworks named need is installed: Julia and a project for each of quantumoptics and
+#                    quantumtoolbox, uv and a Python environment for each of the other three
 #   --no-install     install nothing: the session runs with the frameworks that are under env/ already, if any
 #
 # What is installed, all of it under env/ in this directory and nothing as root:
-#   - uv, a single program, which fetches a Python of its own and makes two environments with it: one for QuTiP,
-#     one for Qiskit Dynamics with JAX;
-#   - Julia, and QuantumOptics.jl with what it depends on.
+#   - uv, a single program, which fetches a Python of its own and makes an environment with it for each of QuTiP,
+#     Qiskit Dynamics (with the JAX of its time) and dynamiqs (with a current JAX);
+#   - Julia, and a project of its own for each of QuantumOptics.jl and QuantumToolbox.jl, with what they depend on.
 #   The versions are in cppqed/benchmarks/frameworks/env; what was installed in the end is packed with the results.
 #   The servers that have to be reachable: github.com, pypi.org, files.pythonhosted.org, julialang-s3.julialang.org and
 #   pkg.julialang.org. A framework that cannot be installed is left out and the session goes on with the others:
@@ -182,6 +183,36 @@ python_environment() {  # NAME, and a line of Python that imports what was insta
   "$env/$name/bin/python" -c "$2"
 }
 
+# A project of its own for a Julia framework, with JSON for its driver: DIRECTORY, the directory of benchmarks/frameworks/env
+# that has the packages of an earlier session (if it has them, exactly these are installed), PACKAGE, VERSION
+julia_project() {
+  local project=$1 locked=$frameworks/env/$2 package=$3 version=$4
+  mkdir -p "$project"
+  if [[ -f $locked/Manifest.toml ]]; then
+    cp "$locked/Project.toml" "$locked/Manifest.toml" "$project/"
+  fi
+  "$env/julia/bin/julia" --startup-file=no --project="$project" -e '
+    using Pkg
+    package, version, json = ARGS
+    if isfile(joinpath(dirname(Base.active_project()), "Manifest.toml"))
+        Pkg.instantiate()
+    else
+        try
+            Pkg.add([PackageSpec(name=package, version=version), PackageSpec(name="JSON", version=json)])
+        catch e1
+            println("not as asked: ", first(sprint(showerror, e1), 500))
+            try  # the drivers read their jobs with either major version of JSON: let the resolver choose
+                Pkg.add([PackageSpec(name=package, version=version), PackageSpec(name="JSON")])
+            catch e2  # whatever goes with this Julia: the results say which version it was
+                println("not with this version of ", package, " either: ", first(sprint(showerror, e2), 500))
+                Pkg.add([PackageSpec(name=package), PackageSpec(name="JSON")])
+            end
+        end
+    end
+    Pkg.precompile()
+    Pkg.status(mode=Pkg.PKGMODE_MANIFEST)' "$package" "$version" "$JSON_VERSION"
+}
+
 install() {
   if [[ -n $SESSION_ORIGINAL_LD_LIBRARY_PATH ]]; then export LD_LIBRARY_PATH=$SESSION_ORIGINAL_LD_LIBRARY_PATH; else unset LD_LIBRARY_PATH; fi
   case $1 in
@@ -198,38 +229,33 @@ install() {
     qiskit-dynamics)
       python_environment qiskit-dynamics 'import jax, qiskit, qiskit_dynamics; print("Qiskit Dynamics", qiskit_dynamics.__version__, "qiskit", qiskit.__version__, "jax", jax.__version__)'
       ;;
+    dynamiqs)
+      python_environment dynamiqs 'import dynamiqs, jax; print("dynamiqs", dynamiqs.__version__, "jax", jax.__version__)'
+      ;;
     julia)
       fetch "$julia_url" "$env/julia.tar.gz" "$JULIA_SHA256"
-      rm -rf "$env/julia"; mkdir -p "$env/julia" "$env/julia-project"
+      rm -rf "$env/julia"; mkdir -p "$env/julia"
       tar -xzf "$env/julia.tar.gz" --strip-components 1 -C "$env/julia"
-      if [[ -f $frameworks/env/julia/Manifest.toml ]]; then  # the packages of an earlier session, to the last one
-        cp "$frameworks/env/julia/Project.toml" "$frameworks/env/julia/Manifest.toml" "$env/julia-project/"
-      fi
-      "$env/julia/bin/julia" --startup-file=no --project="$env/julia-project" -e '
-        using Pkg
-        if isfile(joinpath(dirname(Base.active_project()), "Manifest.toml"))
-            Pkg.instantiate()
-        else
-            try
-                Pkg.add([PackageSpec(name="QuantumOptics", version=ARGS[1]), PackageSpec(name="JSON", version=ARGS[2])])
-            catch e1
-                println("not as asked: ", first(sprint(showerror, e1), 500))
-                try  # the driver reads its jobs with either major version of JSON: let the resolver choose
-                    Pkg.add([PackageSpec(name="QuantumOptics", version=ARGS[1]), PackageSpec(name="JSON")])
-                catch e2  # whatever goes with this Julia: the results say which version it was
-                    println("not with this version of QuantumOptics either: ", first(sprint(showerror, e2), 500))
-                    Pkg.add([PackageSpec(name="QuantumOptics"), PackageSpec(name="JSON")])
-                end
-            end
-        end
-        Pkg.precompile()
-        Pkg.status(mode=Pkg.PKGMODE_MANIFEST)' "$QUANTUMOPTICS_VERSION" "$JSON_VERSION"
+      "$env/julia/bin/julia" --startup-file=no -e 'println("Julia ", VERSION)'
+      ;;
+    quantumoptics)
+      julia_project "$env/julia-project" julia QuantumOptics "$QUANTUMOPTICS_VERSION"
       # what the driver loads, and JSON at work; the last line is what the log of the session shows
       "$env/julia/bin/julia" --startup-file=no --project="$env/julia-project" -e '
         using LinearAlgebra, SparseArrays, QuantumOptics
         import JSON
         JSON.parse(sprint(JSON.print, Dict("a" => Any[1, 2.5, nothing, true])))["a"][2] == 2.5 || error("JSON does not give back what it was given")
         println("QuantumOptics.jl ", pkgversion(QuantumOptics), " with JSON ", pkgversion(JSON), " on Julia ", VERSION)'
+      ;;
+    quantumtoolbox)
+      julia_project "$env/julia-quantumtoolbox" julia-quantumtoolbox QuantumToolbox "$QUANTUMTOOLBOX_VERSION"
+      # what the driver loads and the names that it takes from inside the package, and JSON at work
+      "$env/julia/bin/julia" --startup-file=no --project="$env/julia-quantumtoolbox" -e '
+        using LinearAlgebra, SparseArrays, Random, QuantumToolbox
+        import JSON
+        QuantumToolbox.DP5(); QuantumToolbox.Vern7(lazy = false); QuantumToolbox.EnsembleSerial(); Xoshiro(1)
+        JSON.parse(sprint(JSON.print, Dict("a" => Any[1, 2.5, nothing, true])))["a"][2] == 2.5 || error("JSON does not give back what it was given")
+        println("QuantumToolbox.jl ", pkgversion(QuantumToolbox), " with JSON ", pkgversion(JSON), " on Julia ", VERSION)'
       ;;
     *) die "no such install: $1";;
   esac
@@ -263,8 +289,12 @@ if os.path.exists(f'{env}/done-qutip'):
     res['qutip'] = [f'{env}/qutip/bin/python', f'{drivers}/qutip_driver.py']
 if os.path.exists(f'{env}/done-qiskit-dynamics'):
     res['qiskit-dynamics'] = [f'{env}/qiskit-dynamics/bin/python', f'{drivers}/qiskit_dynamics_driver.py']
-if os.path.exists(f'{env}/done-julia'):
+if os.path.exists(f'{env}/done-dynamiqs'):
+    res['dynamiqs'] = [f'{env}/dynamiqs/bin/python', f'{drivers}/dynamiqs_driver.py']
+if os.path.exists(f'{env}/done-quantumoptics'):
     res['quantumoptics'] = [f'{env}/julia/bin/julia', '--startup-file=no', f'--project={env}/julia-project', f'{drivers}/quantumoptics_driver.jl']
+if os.path.exists(f'{env}/done-quantumtoolbox'):
+    res['quantumtoolbox'] = [f'{env}/julia/bin/julia', '--startup-file=no', f'--project={env}/julia-quantumtoolbox', f'{drivers}/quantumtoolbox_driver.jl']
 with open(f'{env}/drivers.json', 'w') as f:
     json.dump(res, f, indent=1)
 print('                    the frameworks beside C++QED:', ', '.join(res) or 'none')
@@ -334,17 +364,30 @@ session() {
 
   mkdir -p "$env" "$out"
   wanted() { [[ -z $only_frameworks || ,$only_frameworks, == *,$1,* ]]; }  # whether a framework is in the session
+  # the installs of an earlier bundle, where Julia and QuantumOptics.jl were one step
+  if [[ -f $env/done-julia && -f $env/julia-project/Manifest.toml && ! -e $env/done-quantumoptics && ! -e $env/failed-quantumoptics ]]; then
+    cp "$env/done-julia" "$env/done-quantumoptics"
+  fi
   if [[ $installing == yes ]]; then
-    if wanted qutip || wanted qiskit-dynamics; then
+    if wanted qutip || wanted qiskit-dynamics || wanted dynamiqs; then
       step uv
       if [[ -f $env/done-uv ]]; then
         if wanted qutip; then step qutip; fi
         if wanted qiskit-dynamics; then step qiskit-dynamics; fi
+        if wanted dynamiqs; then step dynamiqs; fi
       else
-        echo "                    without uv there is no Python environment: QuTiP and Qiskit Dynamics are left out"
+        echo "                    without uv there is no Python environment: QuTiP, Qiskit Dynamics and dynamiqs are left out"
       fi
     fi
-    if wanted quantumoptics; then step julia; fi
+    if wanted quantumoptics || wanted quantumtoolbox; then
+      step julia
+      if [[ -f $env/done-julia ]]; then
+        if wanted quantumoptics; then step quantumoptics; fi
+        if wanted quantumtoolbox; then step quantumtoolbox; fi
+      else
+        echo "                    without Julia, QuantumOptics.jl and QuantumToolbox.jl are left out"
+      fi
+    fi
   else
     echo "                    nothing is installed (--no-install)"
   fi
@@ -390,7 +433,12 @@ print(",".join(f for f in sys.argv[2].split(",") if f in there))' "$env/drivers.
   mkdir -p "$out/env"
   cp configure.log build.log COMMIT DEPENDENCIES "$out/"
   cp "$env"/*.freeze "$env"/install-*.log "$env/drivers.json" "$out/env/" 2>/dev/null || true
-  cp "$env/julia-project/Project.toml" "$env/julia-project/Manifest.toml" "$out/env/" 2>/dev/null || true
+  for project in julia-project:julia julia-quantumtoolbox:julia-quantumtoolbox; do  # as benchmarks/frameworks/env names them
+    if [[ -f $env/${project%%:*}/Manifest.toml ]]; then
+      mkdir -p "$out/env/${project##*:}"
+      cp "$env/${project%%:*}/Project.toml" "$env/${project%%:*}/Manifest.toml" "$out/env/${project##*:}/"
+    fi
+  done
   cp "$log" "$out/session.log"
   # without the states that were handed from one framework to another: they are large, and made again by a run
   tar -czf "$out.tar.gz" --exclude='*.state' "$out"

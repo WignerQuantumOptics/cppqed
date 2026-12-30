@@ -95,8 +95,12 @@ REFERENCE_TOLERANCE = (1e-13, 1e-19)
 PATIENCE = 2                             # a solution that takes this many times the time limit is stopped
 START_PATIENCE = 3600.                   # seconds that a driver has for its first sign of life: a framework may have to compile itself when first loaded
 
-# relative to the relative tolerance, the absolute one is where each framework has it by default
-ATOL_RATIO = {'cppqed': 1e-6, 'qutip': 1e-2, 'quantumoptics': 1e-2, 'qiskit-dynamics': 1e-2, 'pyref': 1e-2}
+# Relative to the relative tolerance, the absolute one is where each framework has it by default. Not so for dynamiqs,
+# whose defaults are equal (1e-6 both): on a ladder that makes the loose rungs useless for trajectories, where the norm
+# of the state decays between two jumps and an absolute tolerance of 1e-2 is no tolerance at all (a single trajectory
+# of the driven mode: an error of 9 with Dopri8 at 1e-2 and 1e-2, without a word; of 8e-5 at 1e-2 and 1e-4). So it gets
+# the ratio that the others have by default.
+ATOL_RATIO = {'cppqed': 1e-6, 'qutip': 1e-2, 'quantumoptics': 1e-2, 'qiskit-dynamics': 1e-2, 'pyref': 1e-2, 'dynamiqs': 1e-2, 'quantumtoolbox': 1e-2}
 
 # The configurations of each framework. C++QED's are pictures; those of the others go to their drivers as they are
 # (each driver describes its own at its head). A configuration may be restricted: to kinds of problems, to composite
@@ -122,6 +126,16 @@ CONFIGURATIONS = {
                         {'name': 'jax-sparse-frame', 'array_library': 'jax_sparse', 'method': 'jax_odeint', 'jit': True, 'frame': True,
                          'problems': ['master', 'nojump'], 'max_dimension': 4096},
                         {'name': 'scipy-sparse', 'array_library': 'scipy_sparse', 'method': 'DOP853', 'problems': ['master', 'nojump'], 'max_dimension': 4096}],
+    # dia is the default layout of dynamiqs, Tsit5 its default integrator; dense operators bound the dimension
+    'dynamiqs': [{'name': 'dia', 'layout': 'dia', 'method': 'Tsit5'},
+                 {'name': 'dia-dopri8', 'layout': 'dia', 'method': 'Dopri8'},
+                 {'name': 'dense', 'layout': 'dense', 'method': 'Tsit5', 'max_dimension': 4096}],
+    # DP5 is the default integrator of its mesolve and mcsolve, Vern7 that of its sesolve; by default the master equation
+    # has ρ as a vector and the Liouvillian as a matrix of the squared dimension, with matrix_form ρ stays a matrix
+    'quantumtoolbox': [{'name': 'dp5', 'alg': 'DP5'},
+                       {'name': 'vern7', 'alg': 'Vern7'},
+                       {'name': 'dp5-matrix', 'alg': 'DP5', 'matrix_form': True, 'problems': ['master']},
+                       {'name': 'vern7-matrix', 'alg': 'Vern7', 'matrix_form': True, 'problems': ['master']}],
 }
 
 

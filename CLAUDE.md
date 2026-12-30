@@ -65,10 +65,10 @@ tests/            unit/ and physics/ (Catch2, one binary), regression/ (CTest, P
 benchmarks/       picture/: what the interaction picture brings end to end (#91): driver, raw results, tables;
                   bundle.sh and session.sh carry a timing session to a machine without the repository (the
                   cloud machine: András runs it there, detached, and brings results.tar.gz back)
-                  frameworks/: C++QED against QuTiP, QuantumOptics.jl and Qiskit Dynamics at equal accuracy (#80):
-                  the systems (cases.py), their executables (cppqed/, built with CPPQED_FRAMEWORK_BENCHMARKS=ON),
-                  a driver for each framework (drivers/), the session (run.py, report.py), and bundle.sh and
-                  session.sh, which also installs the three frameworks on the machine
+                  frameworks/: C++QED against QuTiP, QuantumOptics.jl, QuantumToolbox.jl, dynamiqs and Qiskit Dynamics
+                  at equal accuracy (#80): the systems (cases.py), their executables (cppqed/, built with
+                  CPPQED_FRAMEWORK_BENCHMARKS=ON), a driver for each framework (drivers/), the session (run.py,
+                  report.py), and bundle.sh and session.sh, which also installs the frameworks on the machine
 ```
 
 The reference executable is `examples/jc_qjmc.cc`, target `jc_qjmc` (qubit on axis 0,
@@ -374,6 +374,14 @@ QuTiP and Qiskit Dynamics there, under `build-frameworks-session/local/`). Rules
   system gets both, and a line in the suites; the drivers have no physics in them, and get none.
 - Each framework in its default configuration and in what its documentation recommends; C++QED in its default
   pictures and in the Schrödinger picture.
+- **Where a default cannot give the accuracy asked for, it is not kept, and the README says so:** dynamiqs computes
+  in single precision by default and runs in double here; its two tolerances are equal by default, and on a ladder
+  an absolute tolerance as loose as the relative one left its trajectories wrong without a word (the norm decays
+  between two jumps), so it gets the ratio of the others (2026-12-29). **For trajectories it is the absolute
+  tolerance that decides the accuracy:** look at it first when a framework's trajectories disagree.
+- Sessions on different machines compare through C++QED, which is in every session: a framework's time over C++QED's
+  in the same session. The Julia frameworks cannot be run on the laptop (no Julia there): their drivers are written
+  from the sources, reviewed against them by a second reader, and first run in a smoke session on a cloud machine.
 - A ladder is one process of a framework, and a round of timings another: Julia and JAX compile in every process
   what they run. `run.py` tells a driver to end its ladder (a file that the driver looks for) when two runs in a
   row are within a tenth of the tightest accuracy.
