@@ -287,7 +287,13 @@ with the kinetic energy in its exact propagator: the first quadratic spectrum in
        published comparison that quotes the time at an accuracy reached. Its advice for the set: QuTiP 5,
        QuantumToolbox.jl, QuantumOptics.jl on its matrix and its lazy path, and dynamiqs in double precision in
        place of Qiskit Dynamics.
-     - András, 2026-12-29: the suite runs as it is first; the circle of frameworks is extended afterwards.
+     - András, 2026-12-29: the suite runs as it is first; the circle of frameworks is extended afterwards. That
+       session (QuTiP, QuantumOptics.jl, Qiskit Dynamics) runs on the cloud machine since that day.
+     - 2026-12-30: dynamiqs and QuantumToolbox.jl are in the suite, for a session of their own on a second
+       machine while the first one runs. dynamiqs is tried on the laptop (in double precision, and with an
+       absolute tolerance below the relative one: with its default of equal ones its trajectories were wrong at
+       loose tolerances); the QuantumToolbox.jl driver is written from the sources and reviewed, and has its
+       first run on that machine. Sessions on two machines compare through C++QED, which is in both.
    - Left for later: Hamiltonians that depend on time, the ion of the main text as a benchmark system, memory.
 3. The three example applications of D3, with the scripts for their figures (#99). The ion, which the main
    text presents, has its multilevel system since 2026-12-26 (#101): the number of levels in the type, and
