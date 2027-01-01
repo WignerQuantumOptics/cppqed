@@ -319,6 +319,14 @@ with the kinetic energy in its exact propagator: the first quadratic spectrum in
        1.65 times slower than the same run on a core that is at speed, which is where the other frameworks are
        timed): the executables now keep the core busy for 50 ms before they start their clock. The session that
        measures is next.
+     - **2027-01-01, interim, two days into the session that measures** (#80 has the table): a clear advantage
+       on the Kerr mode, where the interaction picture removes a stiff diagonal (6 to 30 times, growing with the
+       size); 1.5 to 3 times on trajectories of one mode; level on Jaynes–Cummings trajectories; behind on several
+       small subsystems and on the master equation elsewhere. András: without a clear advantage in performance
+       the papers cannot go to the journal. A profile the same day gave the causes, each with an issue under the
+       epic #118 (#110 to #117, cppqed-multidiagonal#41). **Open [A]:** which of them come before the paper, and
+       what the paper claims about speed; and a benchmark system in the regime the interaction picture is for (a
+       detuning scanned at a fixed size).
    - Left for later: Hamiltonians that depend on time, the ion of the main text as a benchmark system, memory.
 3. The three example applications of D3, with the scripts for their figures (#99). The ion, which the main
    text presents, has its multilevel system since 2026-12-26 (#101): the number of levels in the type, and

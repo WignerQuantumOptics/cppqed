@@ -422,6 +422,21 @@ bold below); András: “create it completely fresh” (2026-12-30). Rules that 
 - Qiskit Dynamics has been unmaintained since October 2025 (last release 0.6.0, repository archived). It is in the
   suite because D4 has it; whether it stays is András's to decide with the first results.
 
+**Where C++QED stands in those benchmarks, and why** (interim, 2027-01-01; epic #118 has the figures, a profile, and an
+issue for each cause). It leads where the interaction picture takes a stiff diagonal out of the ODE (the Kerr mode: 6
+to 30 times, growing with the size), is 1.5 to 3 times ahead on trajectories of one mode, level on Jaynes–Cummings
+trajectories, and behind on several small subsystems (2 to 5 times) and on the master equation elsewhere (1.5 to 4
+times). So a general claim of speed does not hold on these numbers; András: without a clear advantage in performance
+the papers cannot go to SciPost Physics Codebases (2027-01-01). What comes before the paper is his to decide.
+- The kernel of the library is about a fifth of an evaluation. The rest: the ODE stepper's own arithmetic (#111, a
+  quarter to a half of a run where the Hamiltonian is cheap), the recycling term of a mode (#110), adding the
+  Hermitian conjugate (cppqed-multidiagonal#41), the passes of the picture in Master (#107), a call per slice for the
+  terms of small subsystems (#115: 31 ns for three amplitudes), exponentials in the picture (#116), the tries of the
+  jump search (#113: a fifth to a third with many jumps, and no more), the order of the integrator (#112).
+- **Profile before estimating.** Before the profile the jump search was guessed at 1.5 to 2.5 times and the stepper
+  was not on the list; measured, they are 1.25 to 1.5 and the largest single item. The laptop has gprof only: the
+  profile was named scopes around the phases, in a scratch copy of the sources.
+
 Known problems:
 - The stepwise QJMC algorithm of v2 is **not ported to v3** (decided 2026-12-19); its path is removed (#58).
   Don't reinstate it. `qjmc::Algorithm` has one value.
@@ -429,6 +444,8 @@ Known problems:
   jumps), and time averaging along a trajectory (#82).
 - `quantumdynamics::concatenate` fails with non-constexpr arguments. Concatenate Liouvillians
   manually.
+- With a loose `--normTol` a jump is taken early more often than late: 1.4% too many jumps at 1e-2, none at the
+  default of 1e-6 (#114). The framework benchmarks count the jumps for this reason.
 - Stubs:
   - `compose()` in Hamiltonian.h (interactions across composite boundaries)
   - `broadcastFor`
